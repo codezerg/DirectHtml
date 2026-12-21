@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
+    <!-- For the comparison and the mixing checks: the published FluentHtml. -->
+    <PackageReference Include="Codezerg.FluentHtml" Version="1.0.0" />
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml\Codezerg.DirectHtml.csproj" />
+  </ItemGroup>
+
+</Project>

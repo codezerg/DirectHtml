@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Codezerg.DirectHtml/Codezerg.DirectHtml.csproj" />
+  </Folder>
+  <Folder Name="/spikes/">
+    <Project Path="spikes/01-functions-only/Spike.csproj" />
+  </Folder>
+</Solution>
