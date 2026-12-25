@@ -35,6 +35,8 @@ public class MistakeTests
     [InlineData("string s = $\"see {h.a(\"docs\")}\";", "CS9244")]                                  // an element in an ordinary string
     [InlineData("h.p($\"see {h.a()}\");", "CS0619")]                                                // an open element in a hole
     [InlineData("h.p($\"see {_class(\"x\")}\");", "CS0619")]                                        // an attribute in the text
+    [InlineData("h.p(\"x\", _title($\"see {h.b(\"x\")}\"));", "CS9244")]                            // an element in an attribute
+    [InlineData("h.p(\"x\", _title($\"see {_id(\"x\")}\"));", "CS0619")]                             // an attribute in an attribute
     [InlineData("h.td(5);", "CS1503")]                                                              // a number that isn't text: use $"{n}"
     [InlineData("h.a(\"docs\", \"/docs\");", "CS1503")]                                             // an attribute without its name
     [InlineData("Html.Render(async h => { await Task.Yield(); });", "CS0619")]                        // an async page that nobody waits for

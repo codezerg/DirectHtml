@@ -38,7 +38,8 @@ An attribute is its HTML name with `_` in front, and `_` for each dash: `_class`
 - Classes add up: `_class("btn"), _class("active", isCurrent)`; the second only when `isCurrent` is true.
 - Null leaves an attribute out, also a null number: `_title(null)`, `_maxlength(maybeNull)`. An empty string stays: `_value("")`.
 - Flags are bare and take a condition: `_required()`, `_disabled(isLocked)`, `_checked(item.Done)`, `_selected(x == y)`.
-- Numbers: `_colspan(2)`, `_maxlength(80)`, `_value(item.Id)`, `_min(0.5m)`. Always with a point, whatever the culture; `$"{0.5}"` follows the current culture.
+- Numbers: `_colspan(2)`, `_maxlength(80)`, `_value(item.Id)`, `_min(0.5m)`.
+- Values in `$"..."` in an attribute are written the same in every language: `_style($"width: {12.5}%")` is always `12.5%`, `_value($"{date:yyyy-MM-dd}")` is always a valid date. Text (`h.td($"{12.5}")`) follows the current culture. Pass the `$"..."` directly: for a condition write `wide ? _style($"width: {w}%") : default`, not `_style(wide ? $"..." : null)`.
 - `_data("user-id", 42)` is `data-user-id="42"`. `_aria("label", "Close")` is `aria-label="Close"`. `_aria("expanded", isOpen)` is true or false.
 - Any other: `_attr("x-data", "{ open: false }")`, or bare `_attr("pill")`.
 - An attribute that depends on a condition: `_href(url)` with a null url, or `cond ? _id("x") : default`.

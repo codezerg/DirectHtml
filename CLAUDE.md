@@ -24,7 +24,7 @@ dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf       # times and 
   - `Html.cs`: the writer. Rendering, flushing, text, tags, encoding, the buffer, and the errors for elements left open.
   - `Html.Content.cs`: the interpolated string handler behind `h.p($"...")`.
   - `Html.Elements.cs`: one block per element. `Html.Indented.cs`: line breaks for `RenderIndented`.
-  - `Attr.cs`: the attribute struct. `Attrs.cs`, `Attrs.Htmx.cs`: one function per attribute.
+  - `Attr.cs`: the attribute struct. `Attrs.cs`, `Attrs.Htmx.cs`: one function per attribute. `Attrs.Values.cs`: the same functions taking `$"..."`, through `AttrText.cs`, which formats numbers and dates the same in every language.
 - `src/Codezerg.DirectHtml.Analyzers/`: DH0001, a forgotten `using`, and DH0002, a part of the page that nothing awaits. Ships inside the core package.
 - `src/Codezerg.DirectHtml.AspNetCore/`: `Results.Html`, htmx request and response headers. AOT-compatible.
 - `tests/`: `MistakeTests` compiles wrong code and expects errors. `StandardTests` checks elements and attributes against `HtmlStandard.txt`. `ReadmeTests` holds the README's examples.
@@ -43,6 +43,7 @@ dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf       # times and 
 
 - Elements and attributes are lowercase, as in HTML. An attribute is its HTML name with `_` in front and `_` for each dash. Everything that isn't HTML uses normal C# names.
 - An attribute function leaves the attribute out for null, or for `false` on a flag.
+- An attribute function that takes a string needs its `$"..."` twin in `Attrs.Values.cs`; a test names the missing ones.
 - A new element or attribute gets a `/// <summary>` that says what it's for, in plain words. When the HTML Standard changes, update `HtmlStandard.txt` and the tests say what's missing.
 - Every README example must compile: add it to `ReadmeTests.cs`. Keep `Codezerg.DirectHtml.llms.txt` in step.
 - Every project in the repo needs its own file name, or BenchmarkDotNet refuses to run.

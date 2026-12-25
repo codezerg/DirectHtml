@@ -147,7 +147,7 @@ public static partial class Attrs
 
     /// <summary><c>hx-disable</c> without a value, in htmx 2: htmx ignores this element and everything inside. In htmx 4 that is <see cref="_hx_ignore"/>.</summary>
     public static Attr _hx_disable(bool on = true) => Flag("hx-disable", on);
-    /// <summary><c>hx-disable</c> with a value, in htmx 4: the elements that are disabled while the request runs, such as "find button". In htmx 2 that is <see cref="_hx_disabled_elt"/>.</summary>
+    /// <summary><c>hx-disable</c> with a value, in htmx 4: the elements that are disabled while the request runs, such as "find button". In htmx 2 that is <see cref="_hx_disabled_elt(string)"/>.</summary>
     public static Attr _hx_disable(string? value) => Text("hx-disable", value);
 
     // With a name in the attribute

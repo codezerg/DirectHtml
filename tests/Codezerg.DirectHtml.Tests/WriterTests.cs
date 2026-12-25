@@ -381,6 +381,66 @@ public class AttributeTests
         Assert.Equal("<p></p>", Html.Render(h => h.p("", _value(null), _maxlength(null), _data("x", null), _attr("x", null), _aria("x", null), _tabindex(null))));
         Assert.Equal("<p value=\"5\" maxlength=\"5\" data-x=\"5\"></p>", Html.Render(h => h.p("", _value(some), _maxlength(some), _data("x", some))));
     }
+
+    // Text is for people and follows their language. Attributes are for browsers and don't.
+    [Theory]
+    [InlineData("de-DE", "12,5")]      // a comma
+    [InlineData("th-TH", "12.5")]      // the year 2569
+    [InlineData("sv-SE", "12,5")]      // a minus sign that isn't "-"
+    [InlineData("fi-FI", "12,5")]      // 14.30 for a time
+    public void Values_in_attributes_are_the_same_in_every_language(string culture, string inText)
+    {
+        var before = Thread.CurrentThread.CurrentCulture;
+        try
+        {
+            Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo(culture);
+            var time = new DateTime(2026, 12, 31, 14, 30, 0);
+            Assert.Equal($"<p style=\"width: 12.5%; top: -5px\" class=\"w-0.5\" data-at=\"2026-12-31\" x=\"14:30\" aria-valuetext=\"1.5\" onclick=\"go(2.5)\" hx-get=\"/a?b=0.1\">{inText}</p>",
+                Html.Render(h => h.p($"{12.5}", _style($"width: {12.5}%; top: {-5}px"), _class($"w-{0.5m}", true), _data("at", $"{time:yyyy-MM-dd}"), _attr("x", $"{time:HH:mm}"),
+                    _aria("valuetext", $"{1.5f}"), _onclick($"go({2.5})"), _hx_get($"/a?b={0.1}"))));
+            Assert.Equal("<p value=\"0.5\"></p><p value=\"0.5\"></p>", Html.Render(h => { h.p("", _value(0.5m)); h.p("", _value($"{0.5m}")); }));
+
+            // As the README says: a condition goes around the attribute, not inside it.
+            bool wide = true;
+            Assert.Equal("style=\"width: 12.5%\"", (wide ? _style($"width: {12.5}%") : default).ToString());
+
+            // The way out, for text that people read.
+            Assert.Equal($"title=\"{inText}\"", _title($"{12.5.ToString()}").ToString());
+        }
+        finally { Thread.CurrentThread.CurrentCulture = before; }
+    }
+
+    [Fact]
+    public async Task Values_in_attributes_can_be_anything_that_text_can()
+    {
+        const string constant = "c";
+        string? none = null;
+        static async Task<int> NextId() { await Task.Yield(); return 7; }
+        Assert.Equal("href=\"/orders/7/7\"", _href($"/orders/{await NextId()}/{await NextId()}").ToString());
+        Assert.Equal("id=\"a-c\"", _id($"a-{constant}").ToString());
+        Assert.Equal("id=\"a--b\"", _id($"a-{none}-{"xbx".AsSpan(1, 1)}").ToString());
+        Assert.Equal("id=\"[   5][5  ][a  ]\"", _id($"[{5,4}][{5,-3}][{"a",-3}]").ToString());
+        Assert.Equal("id=\"none 0xFF True\"", _id($"{HxSwap.none} 0x{255:X} {true}").ToString());
+        Assert.Equal("id=\"" + new string('x', 5000) + "1\"", _id($"{new string('x', 5000)}{1}").ToString());
+        Assert.Equal("", _class($"a-{1}", false).ToString());
+        Assert.Equal("<p id=\"&quot;&lt;\"></p>", Html.Render(h => h.p("", _id($"{"\"<"}"))));
+    }
+
+    // They share a buffer for each thread, so one value must never see another's text.
+    [Fact]
+    public async Task Values_in_attributes_dont_mix()
+    {
+        static string Inner(int n) => _id($"<{n}>").ToString();
+        Assert.Equal("id=\"a id=\"<1>\" b id=\"<2>\" c\"", _id($"a {Inner(1)} b {Inner(2)} c").ToString());
+
+        Assert.Throws<FormatException>(() => _id($"lost {int.Parse("x")}"));
+        Assert.Equal("id=\"a1\"", _id($"a{1}").ToString());
+
+        static async Task<int> Later(int n) { await Task.Delay(n % 3); return n; }
+        async Task<string> Value(int n) => _id($"{n}-{await Later(n)}-{Inner(n)}-{await Later(n)}").ToString();
+        var all = await Task.WhenAll(Enumerable.Range(0, 2000).Select(n => Task.Run(() => Value(n))));
+        Assert.All(all.Index(), v => Assert.Equal($"id=\"{v.Index}-{v.Index}-id=\"<{v.Index}>\"-{v.Index}\"", v.Item));
+    }
 }
 
 public class CodeTests

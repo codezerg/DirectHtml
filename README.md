@@ -323,7 +323,8 @@ In one page, use one or the other. To put a FluentHtml element in a DirectHtml p
 - **Text in `<script>` and `<style>` is not encoded,** because encoding breaks code. Never put user input there. `h.script($"go('{name}')")` doesn't compile, so that nobody takes it for encoded; if you trust the values, write `h.script((string)$"...")`. For data, `h.script(JsonSerializer.Serialize(data), _type("application/json"))` is safe.
 - **`h.raw` is not encoded either.** Everything else is, attributes included.
 - **A `javascript:` link is still a link.** Encoding can't make a URL from a user safe; check that it starts with `https://` or `/`.
-- **Numbers and dates in `$"..."` follow the current culture,** as everywhere in C#, and in attributes too: in German, `_style($"width: {12.5}%")` gives `12,5%`, which isn't CSS. A number passed directly is always written the way HTML wants it: `_value(0.5m)`, `_data("price", 9.95m)`. For the rest there is `string.Create(CultureInfo.InvariantCulture, $"...")`.
+- **Text follows the visitor's language, attributes don't.** For a German visitor, `h.p($"{12.5}")` writes `12,5`, but `_style($"width: {12.5}%")` always writes `12.5%`, because browsers read attributes. For an attribute that people read, format the value yourself: `_title($"Total: {total.ToString("0.00")}")`.
+- **That works when the `$"..."` is passed directly.** A string made earlier, or in a condition such as `_style(wide ? $"width: {w}%" : null)`, has already been formatted by C#. Put the condition around the attribute: `wide ? _style($"width: {w}%") : default`.
 - **Numbers aren't text:** write `h.td($"{count}")`, not `h.td(count)`.
 - **If the same attribute is given twice, both are written,** and browsers use the first. Only `_class` adds up.
 - **`h` belongs to one request.** Don't share it between threads.

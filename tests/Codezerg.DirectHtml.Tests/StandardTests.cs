@@ -57,6 +57,7 @@ public class StandardTests
         {
             var name = method.Name[1..].Replace('_', '-');
             var parameter = method.GetParameters()[0].ParameterType;
+            if (parameter.IsByRef) continue;       // $"...", which reflection can't pass
             var type = Nullable.GetUnderlyingType(parameter) ?? parameter;
             Attr Call(object? value) => (Attr)method.Invoke(null, [value])!;
 
@@ -79,6 +80,24 @@ public class StandardTests
                 Assert.Equal("", Call(null).ToString());
             }
         }
+    }
+
+    // Without it, $"..." would go to the string version and follow the visitor's language: "width: 12,5%".
+    [Fact]
+    public void Every_attribute_that_takes_text_takes_values_too()
+    {
+        var all = typeof(Attrs).GetMethods(BindingFlags.Public | BindingFlags.Static).ToLookup(m => m.Name + "(" + string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name)) + ")");
+        // The last string is the value; in _attr, _data, _aria, _hx_on and _hx_status a name comes first.
+        var text = typeof(Attrs).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Where(m => m.GetParameters() is var p && p.LastOrDefault(x => x.Name != "on") is { Name: "value" or "script" } last && last.ParameterType == typeof(string)).ToList();
+        Assert.True(text.Count > 250);
+        Assert.All(text, m =>
+        {
+            var types = m.GetParameters().Select(p => p.Name is "value" or "script" ? "AttrText&" : p.ParameterType.Name);
+            var values = Assert.Single(all[m.Name + "(" + string.Join(", ", types) + ")"]);
+            Assert.Equal(Priority(m), Priority(values));
+        });
+        static int Priority(MethodInfo m) => m.GetCustomAttribute<System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute>()?.Priority ?? 0;
     }
 
     [Fact]
