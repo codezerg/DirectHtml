@@ -1,48 +1,60 @@
-// Spike code (spikes/01-functions-only): only the attributes the benchmark page uses.
+using System.Buffers;
+
 namespace Codezerg.DirectHtml;
 
 /// <summary>
-/// An attribute, passed after an element's text: <c>h.p("Hi", _class("note"))</c>.
-/// A struct, so a list of them stays on the stack. The default value means "no attribute" and is skipped.
+/// One attribute, made by a function such as <c>_class("card")</c> and passed last: <c>h.p("Hi", _class("note"))</c>.
+/// A struct, so a list of them stays on the stack. The default value means "no attribute" and writes nothing.
 /// </summary>
 public readonly struct Attr
 {
-    public readonly string Prefix;
-    public readonly string Name;
-    public readonly string Value;
-    public readonly bool Bare;
+    private static readonly SearchValues<char> NotInNames = SearchValues.Create(" \t\n\f\r\0\"'<>/=");
 
-    public Attr(string prefix, string name, string value, bool bare)
+    // Written one after the other, so "data-" + "user-id" needs no new string.
+    internal readonly string? Prefix;
+
+    // Null: no attribute.
+    internal readonly string? Name;
+
+    // Null: a bare attribute, such as "disabled".
+    internal readonly string? Value;
+
+    internal Attr(string? prefix, string name, string? value)
     {
         Prefix = prefix;
         Name = name;
         Value = value;
-        Bare = bare;
     }
-}
 
-/// <summary>
-/// Attribute functions. Add <c>using static Codezerg.DirectHtml.Attrs;</c>.
-/// Rule: an attribute is its HTML name with <c>_</c> in front. A null value, or false for a flag, leaves it out.
-/// </summary>
-public static class Attrs
-{
-    static Attr A(string name, string value) => value == null ? default : new Attr(null, name, value, false);
+    /// <summary>
+    /// htmx 4: children inherit this attribute. <c>_hx_target("#list").inherited()</c> gives <c>hx-target:inherited="#list"</c>.
+    /// In htmx 2 attributes are inherited without it.
+    /// </summary>
+    public Attr inherited() => Modified(":inherited");
 
-    public static Attr _class(string v) => A("class", v);
-    public static Attr _class(string v, bool when) => when ? A("class", v) : default;
-    public static Attr _id(string v) => A("id", v);
-    public static Attr _lang(string v) => A("lang", v);
-    public static Attr _charset(string v) => A("charset", v);
-    public static Attr _name(string v) => A("name", v);
-    public static Attr _content(string v) => A("content", v);
-    public static Attr _rel(string v) => A("rel", v);
-    public static Attr _href(string v) => A("href", v);
-    public static Attr _src(string v) => A("src", v);
-    public static Attr _datetime(string v) => A("datetime", v);
-    public static Attr _hx_post(string v) => A("hx-post", v);
-    public static Attr _hx_target(string v) => A("hx-target", v);
-    public static Attr _hx_swap(string v) => A("hx-swap", v);
-    public static Attr _disabled(bool on = true) => on ? new Attr(null, "disabled", null, true) : default;
-    public static Attr _aria(string name, string v) => v == null ? default : new Attr("aria-", name, v, false);
+    /// <summary>
+    /// htmx 4: adds to an inherited value instead of replacing it.
+    /// <c>_hx_include("#extra").inherited().append()</c> gives <c>hx-include:inherited:append="#extra"</c>.
+    /// </summary>
+    public Attr append() => Modified(":append");
+
+    /// <summary>The attribute as text, for debugging. It is not encoded.</summary>
+    public override string ToString() => Name == null ? "" : Value == null ? Prefix + Name : $"{Prefix}{Name}=\"{Value}\"";
+
+    private Attr Modified(string modifier)
+    {
+        if (Name == null)
+            return default;
+        if (Prefix == null)
+            return new Attr(Name, modifier, Value);
+        return new Attr(Prefix + Name, modifier, Value);
+    }
+
+    /// <summary>Names given as strings are checked, because a space or a quote in one would break out of it.</summary>
+    internal static string CheckName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.AsSpan().ContainsAny(NotInNames))
+            throw new ArgumentException($"\"{name}\" can't be a name in HTML: it is empty, or has a space, a quote or one of < > / =.", nameof(name));
+        return name;
+    }
 }

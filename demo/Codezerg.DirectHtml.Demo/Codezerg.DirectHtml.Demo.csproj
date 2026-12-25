@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml.AspNetCore\Codezerg.DirectHtml.AspNetCore.csproj" />
+    <!-- With the NuGet package, the analyzer comes along by itself. -->
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml.Analyzers\Codezerg.DirectHtml.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+</Project>

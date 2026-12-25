@@ -1,8 +1,21 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Codezerg.DirectHtml/Codezerg.DirectHtml.csproj" />
+    <Project Path="src/Codezerg.DirectHtml.Analyzers/Codezerg.DirectHtml.Analyzers.csproj" />
+    <Project Path="src/Codezerg.DirectHtml.AspNetCore/Codezerg.DirectHtml.AspNetCore.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Codezerg.DirectHtml.Tests/Codezerg.DirectHtml.Tests.csproj" />
+  </Folder>
+  <Folder Name="/demo/">
+    <Project Path="demo/Codezerg.DirectHtml.Demo/Codezerg.DirectHtml.Demo.csproj" />
+  </Folder>
+  <Folder Name="/perf/">
+    <Project Path="perf/Codezerg.DirectHtml.Perf/Codezerg.DirectHtml.Perf.csproj" />
   </Folder>
   <Folder Name="/spikes/">
-    <Project Path="spikes/01-functions-only/Spike.csproj" />
+    <Project Path="spikes/01-functions-only/Spike01.csproj" />
+    <Project Path="spikes/02-output/Spike02.csproj" />
+    <Project Path="spikes/03-holes/Spike03.csproj" />
   </Folder>
 </Solution>

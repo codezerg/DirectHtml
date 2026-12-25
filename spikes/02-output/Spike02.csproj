@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageReference Include="Codezerg.FluentHtml" Version="1.0.0" />
+    <!-- Spike 1's writer (over a TextWriter), its page and the hand-written page. -->
+    <Compile Include="..\01-functions-only\Writer\*.cs" LinkBase="Spike1" />
+    <Compile Include="..\01-functions-only\DirectHtmlPages.cs" LinkBase="Spike1" />
+    <Compile Include="..\01-functions-only\ByHandAndFluentHtml.cs" LinkBase="Spike1" />
+  </ItemGroup>
+
+</Project>

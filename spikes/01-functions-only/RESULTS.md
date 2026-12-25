@@ -1,6 +1,6 @@
 # Spike 1: functions only
 
-Run 2026-12-21 on .NET 10.0.16, BenchmarkDotNet 0.14.0 (ShortRun: 3 iterations), i5-12400F, Windows 11. Absolute times moved by up to 25% between runs (the hand-written page took 39 to 48 µs); the ratios held.
+Run 2026-12-21 on .NET 10.0.16, BenchmarkDotNet 0.14.0 (now 0.15.8; ShortRun: 3 iterations), i5-12400F, Windows 11. Absolute times moved by up to 25% between runs (the hand-written page took 39 to 48 µs); the ratios held.
 
 ## Question
 
@@ -14,7 +14,7 @@ dotnet run -c Release             # the benchmarks
 ```
 
 - `ByHandAndFluentHtml.cs`: the orders page from FluentHtml's perf project (`perf/Codezerg.FluentHtml.Perf/Pages.cs`), unchanged, and the same page written by hand with a `StringBuilder`.
-- `DirectHtmlPages.cs`: the same page with DirectHtml (`src/Codezerg.DirectHtml`). Data formatting is kept identical (same `ToString` calls, same interpolated strings), so only the structure differs.
+- `DirectHtmlPages.cs`: the same page with DirectHtml as it was then (`Writer/`). Data formatting is kept identical (same `ToString` calls, same interpolated strings), so only the structure differs.
 - `MixedPages.cs`: from before DirectHtml was split off. A writer that takes FluentHtml's attributes and writes FluentHtml nodes in place (`h.add(node)`), as if the function style were added to FluentHtml itself.
 
 The page: layout, three filter links, and a table of 100 orders, each row with an htmx button. 24,761 characters. All versions give identical HTML (`check`).

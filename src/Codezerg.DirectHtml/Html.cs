@@ -1,149 +1,594 @@
-// Spike code (spikes/01-functions-only): only the elements the benchmark page uses.
-using System;
-using System.IO;
+using System.Buffers;
+using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Text;
 
 namespace Codezerg.DirectHtml;
 
 /// <summary>
-/// Writes HTML straight to a <see cref="TextWriter"/>. Each call writes its tag as it runs; nothing is kept.
-/// An element with children is a <c>using</c> block: opening writes the start tag, the end of the block writes the end tag.
+/// Writes HTML. Each call writes its element as it runs, and nothing else is kept:
 /// <code>
-/// using (h.article(_class("card")))
+/// using (h.article(_class("card")))          // &lt;article class="card"&gt;, closed at the end of the block
 /// {
-///     h.h2(order.Customer);
-///     h.a("Details", _href($"/orders/{order.Id}"));
+///     h.h2(order.Customer);                  // &lt;h2&gt;Ann&lt;/h2&gt;
+///     h.p($"Total: {h.strong(total)}");      // &lt;p&gt;Total: &lt;strong&gt;$5&lt;/strong&gt;&lt;/p&gt;
 /// }
 /// </code>
-/// Attributes are passed as <c>params ReadOnlySpan&lt;Attr&gt;</c>, which C# 13 and later keep on the stack.
+/// An element with text is complete. An element without text is open, and goes in a <c>using</c>.
+/// Attributes come last; add <c>using static Codezerg.DirectHtml.Attrs;</c> for them.
 /// </summary>
-public sealed class Html
+public sealed partial class Html : IDisposable
 {
-    private readonly TextWriter _out;
-    private char[] _buffer;
+    private static readonly SearchValues<char> SpecialInText = SearchValues.Create("&<>");
+    private static readonly SearchValues<char> SpecialInAttribute = SearchValues.Create("&<>\"");
+    private static readonly SearchValues<char> SpecialInComment = SearchValues.Create("<");
 
-    public Html(TextWriter output) => _out = output ?? throw new ArgumentNullException(nameof(output));
+    private readonly TextWriter? _textWriter;
+    private readonly PipeWriter? _pipeWriter;
+    private readonly CancellationToken _cancellationToken;
 
-    /// <summary>An open element. Disposing it writes the end tag.</summary>
-    public readonly struct Tag : IDisposable
+    // The page so far, or since the last flush.
+    private char[] _buffer = ArrayPool<char>.Shared.Rent(16 * 1024);
+    private int _length;
+    private long _flushed;
+
+    // The open elements, outermost first.
+    private string[] _open = new string[16];
+    private int _depth;
+
+    // The first element found still open when the block around it closed. It is thrown when the page ends, not right there:
+    // that block may be closing because of an exception, and throwing would hide it.
+    private InvalidOperationException? _mistake;
+
+    /// <summary>A writer that keeps the page in memory. <see cref="ToString"/> gives it.</summary>
+    public Html()
     {
-        private readonly Html _h;
-        private readonly string _name;
-        internal Tag(Html h, string name) { _h = h; _name = name; }
-        public void Dispose() => _h.End(_name);
     }
 
-    // Plumbing
-    public Tag Open(string name, ReadOnlySpan<Attr> attrs) { StartTag(name, attrs); return new Tag(this, name); }
-    public void Element(string name, string text, ReadOnlySpan<Attr> attrs) { StartTag(name, attrs); Text(text); End(name); }
-    public void Void(string name, ReadOnlySpan<Attr> attrs) => StartTag(name, attrs);
-    public void End(string name) { _out.Write("</"); _out.Write(name); _out.Write('>'); }
-    public void Text(string text) { if (!string.IsNullOrEmpty(text)) Escape(text, inAttribute: false); }
+    /// <summary>A writer for a file or any other <see cref="TextWriter"/>. Nothing is sent until <see cref="Flush"/> or <see cref="FlushAsync"/>.</summary>
+    public Html(TextWriter output) => _textWriter = output ?? throw new ArgumentNullException(nameof(output));
 
-    // Elements used by the benchmark page
-    public Tag html(params ReadOnlySpan<Attr> attrs) { _out.Write("<!DOCTYPE html>\n"); return Open("html", attrs); }
-    public Tag head(params ReadOnlySpan<Attr> attrs) => Open("head", attrs);
-    public void meta(params ReadOnlySpan<Attr> attrs) => Void("meta", attrs);
-    public void title(string text) => Element("title", text, default);
-    public void link(params ReadOnlySpan<Attr> attrs) => Void("link", attrs);
-    public void script(params ReadOnlySpan<Attr> attrs) => Element("script", null, attrs);
-    public Tag body(params ReadOnlySpan<Attr> attrs) => Open("body", attrs);
-    public Tag header(params ReadOnlySpan<Attr> attrs) => Open("header", attrs);
-    public Tag nav(params ReadOnlySpan<Attr> attrs) => Open("nav", attrs);
-    public Tag main(params ReadOnlySpan<Attr> attrs) => Open("main", attrs);
-    public Tag footer(params ReadOnlySpan<Attr> attrs) => Open("footer", attrs);
-    public Tag article(params ReadOnlySpan<Attr> attrs) => Open("article", attrs);
-    public Tag table(params ReadOnlySpan<Attr> attrs) => Open("table", attrs);
-    public Tag thead(params ReadOnlySpan<Attr> attrs) => Open("thead", attrs);
-    public Tag tbody(params ReadOnlySpan<Attr> attrs) => Open("tbody", attrs);
-    public Tag tr(params ReadOnlySpan<Attr> attrs) => Open("tr", attrs);
-    public Tag td(params ReadOnlySpan<Attr> attrs) => Open("td", attrs);
-    public void td(string text, params ReadOnlySpan<Attr> attrs) => Element("td", text, attrs);
-    public void th(string text, params ReadOnlySpan<Attr> attrs) => Element("th", text, attrs);
-    public void h1(string text, params ReadOnlySpan<Attr> attrs) => Element("h1", text, attrs);
-    public void h2(string text, params ReadOnlySpan<Attr> attrs) => Element("h2", text, attrs);
-    public void p(string text, params ReadOnlySpan<Attr> attrs) => Element("p", text, attrs);
-    public void a(string text, params ReadOnlySpan<Attr> attrs) => Element("a", text, attrs);
-    public void time(string text, params ReadOnlySpan<Attr> attrs) => Element("time", text, attrs);
-    public void button(string text, params ReadOnlySpan<Attr> attrs) => Element("button", text, attrs);
-
-    private void StartTag(string name, ReadOnlySpan<Attr> attrs)
+    /// <summary>
+    /// A writer that sends UTF-8, such as to <c>HttpResponse.BodyWriter</c>. Nothing is sent until <see cref="FlushAsync"/>.
+    /// Once <paramref name="cancellationToken"/> is cancelled, <see cref="FlushAsync"/> throws, so a long page stops.
+    /// </summary>
+    public Html(PipeWriter output, CancellationToken cancellationToken = default)
     {
-        _out.Write('<');
-        _out.Write(name);
+        _pipeWriter = output ?? throw new ArgumentNullException(nameof(output));
+        _cancellationToken = cancellationToken;
+    }
+
+    private Html(bool indented) => _indented = indented;
+
+    // Rendering
+
+    /// <summary>Runs a page and returns its HTML: <c>Html.Render(h => Home(h, products))</c>.</summary>
+    public static string Render(Action<Html> page)
+    {
+        using var h = new Html();
+        page(h);
+        h.CheckClosed();
+        return h.ToString();
+    }
+
+    /// <summary>Runs a page and writes its HTML to a file or any other <see cref="TextWriter"/>, once the page is complete.</summary>
+    public static void Render(TextWriter output, Action<Html> page)
+    {
+        using var h = new Html(output);
+        page(h);
+        h.CheckClosed();
+        h.Flush();
+    }
+
+    /// <summary>Runs a page that awaits, and returns its HTML: <c>await Html.RenderAsync(async h => ...)</c>.</summary>
+    public static async Task<string> RenderAsync(Func<Html, Task> page)
+    {
+        using var h = new Html();
+        await page(h).ConfigureAwait(false);
+        h.CheckClosed();
+        return h.ToString();
+    }
+
+    /// <summary>Runs a page that awaits, and writes its HTML to a file or any other <see cref="TextWriter"/>.</summary>
+    public static async Task RenderAsync(TextWriter output, Func<Html, Task> page)
+    {
+        using var h = new Html(output);
+        await page(h).ConfigureAwait(false);
+        h.CheckClosed();
+        await h.FlushAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Like <see cref="Render(Action{Html})"/>, with line breaks and indentation, for reading in a console or a test.
+    /// Breaks are added only between block elements, where browsers ignore them.
+    /// </summary>
+    public static string RenderIndented(Action<Html> page)
+    {
+        using var h = new Html(indented: true);
+        page(h);
+        h.CheckClosed();
+        return h.ToString();
+    }
+
+    // Without these, an async page would compile as "async void" and return before it had finished.
+
+    /// <summary>An async page needs <see cref="RenderAsync(Func{Html, Task})"/>.</summary>
+    [Obsolete("This page is async. Write: await Html.RenderAsync(...)", error: true)]
+    public static string Render(Func<Html, Task> page) => throw new NotSupportedException();
+
+    /// <summary>An async page needs <see cref="RenderAsync(TextWriter, Func{Html, Task})"/>.</summary>
+    [Obsolete("This page is async. Write: await Html.RenderAsync(...)", error: true)]
+    public static void Render(TextWriter output, Func<Html, Task> page) => throw new NotSupportedException();
+
+    /// <summary>An async page needs <see cref="RenderAsync(Func{Html, Task})"/>.</summary>
+    [Obsolete("This page is async, and RenderIndented can't wait for it. Write: await Html.RenderAsync(...)", error: true)]
+    public static string RenderIndented(Func<Html, Task> page) => throw new NotSupportedException();
+
+    /// <summary>What has been written, or what has been written since the last flush.</summary>
+    public override string ToString() => new(_buffer, 0, _length);
+
+    /// <summary>
+    /// Throws if an element is still open, and names it. Render and <c>Results.Html</c> call it when the page ends;
+    /// call it yourself only when you create the writer yourself.
+    /// </summary>
+    public void CheckClosed()
+    {
+        ThrowMistake();
+        if (_depth > 0)
+            throw StillOpen(_open[0], null);
+    }
+
+    /// <summary>True once <see cref="Flush"/> or <see cref="FlushAsync"/> has sent part of the page.</summary>
+    public bool HasFlushed => _flushed > 0;
+
+    /// <summary>The size in UTF-8 of what has been written since the last flush, such as for a Content-Length header.</summary>
+    public int GetByteCount() => Encoding.UTF8.GetByteCount(_buffer, 0, Sendable);
+
+    // An emoji is two chars. If the last one written is only the first half, it waits for the second.
+    private int Sendable => _length > 0 && char.IsHighSurrogate(_buffer[_length - 1]) ? _length - 1 : _length;
+
+    /// <summary>
+    /// Sends what has been written so far, so the browser can start on it: after the <c>&lt;head&gt;</c>, or every few hundred rows.
+    /// After this the status code can't change, and an error can't become an error page.
+    /// Does nothing when the page is rendered to a string.
+    /// </summary>
+    public async ValueTask FlushAsync(CancellationToken cancellationToken = default)
+    {
+        ThrowMistake();
+        if (_pipeWriter != null)
+        {
+            // Check first: what the pipe has been given is sent sooner or later, even after an error page.
+            _cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            int length = Sendable;
+            Encoding.UTF8.GetBytes(_buffer.AsSpan(0, length), _pipeWriter);
+            MarkFlushed(length);
+            await _pipeWriter.FlushAsync(cancellationToken.CanBeCanceled ? cancellationToken : _cancellationToken).ConfigureAwait(false);
+        }
+        else if (_textWriter != null)
+        {
+            await _textWriter.WriteAsync(_buffer.AsMemory(0, _length), cancellationToken).ConfigureAwait(false);
+            MarkFlushed(_length);
+            await _textWriter.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary><see cref="FlushAsync"/> for a <see cref="TextWriter"/>, without waiting. An HTTP response needs <see cref="FlushAsync"/>.</summary>
+    public void Flush()
+    {
+        if (_pipeWriter != null)
+            throw new InvalidOperationException("This page is sent asynchronously. Write: await h.FlushAsync()");
+        ThrowMistake();
+        if (_textWriter == null)
+            return;
+        _textWriter.Write(_buffer, 0, _length);
+        MarkFlushed(_length);
+        _textWriter.Flush();
+    }
+
+    private void MarkFlushed(int length)
+    {
+        _buffer.AsSpan(length, _length - length).CopyTo(_buffer);
+        _flushed += length;
+        _length -= length;
+    }
+
+    /// <summary>Gives the writer's memory back for the next page. It does not flush.</summary>
+    public void Dispose()
+    {
+        if (_buffer.Length == 0)
+            return;
+        ArrayPool<char>.Shared.Return(_buffer);
+        _buffer = [];
+        _length = 0;
+    }
+
+    // Text and raw HTML
+
+    /// <summary>
+    /// Text, encoded: <c>h.text("Fish &amp; chips")</c>. An element takes its text directly, so you need this only
+    /// between other elements in a <c>using</c> block.
+    /// </summary>
+    public Written text(string? text)
+    {
+        _last = Last.Text;
+        AppendEscaped(text, SpecialInText);
+        return default;
+    }
+
+    /// <summary>Text, encoded, from part of a string.</summary>
+    public Written text(ReadOnlySpan<char> text)
+    {
+        _last = Last.Text;
+        AppendEscaped(text, SpecialInText);
+        return default;
+    }
+
+    /// <summary>Text with values and elements in the holes: <c>h.text($"Read the {h.a("docs", _href("/docs"))}.")</c>.</summary>
+    public Written text([InterpolatedStringHandlerArgument("")] scoped ref Content text) => default;   // the holes have already written it
+
+    /// <summary>HTML written as it is, not encoded. Only for HTML you trust: an SVG icon, Markdown output, a cached fragment.</summary>
+    public Written raw(string? html)
+    {
+        _last = Last.Text;
+        Append(html);
+        return default;
+    }
+
+    /// <summary>HTML written as it is, not encoded. Only for HTML you trust.</summary>
+    public Written raw(ReadOnlySpan<char> html)
+    {
+        _last = Last.Text;
+        Append(html);
+        return default;
+    }
+
+    /// <summary>An HTML comment: <c>&lt;!-- text --&gt;</c>. Everyone who views the source can read it.</summary>
+    public Written comment(string? text)
+    {
+        if (_indented)
+            BreakBeforeStartTag("!--");
+        Append("<!-- ");
+        // "--" could end the comment, so each dash after a dash gets a space in front. "<" is encoded, because inside a
+        // <noscript> browsers see no comment, only text up to "</noscript>".
+        var rest = text.AsSpan();
+        int i;
+        while ((i = rest.IndexOf("--")) >= 0)
+        {
+            AppendEscaped(rest[..(i + 1)], SpecialInComment);
+            Append(' ');
+            rest = rest[(i + 1)..];
+        }
+        AppendEscaped(rest, SpecialInComment);
+        Append(" -->");
+        _last = After("!--");
+        return default;
+    }
+
+    // Any element by name
+
+    /// <summary>
+    /// Any element by name, complete with its text: <c>h.tag("sl-button", "Save", _attr("variant", "primary"))</c>.
+    /// Also for a name you work out: <c>h.tag($"h{level}", "Title")</c>.
+    /// </summary>
+    public Written tag(string name, string? text, params ReadOnlySpan<Attr> attrs) => Element(CheckTagName(name), text, attrs);
+
+    /// <summary>Any element by name, complete with its text, with values and elements in the holes.</summary>
+    public Written tag(string name, [InterpolatedStringHandlerArgument("")] scoped ref Content text, params ReadOnlySpan<Attr> attrs) => Element(CheckTagName(name), ref text, attrs);
+
+    /// <summary>Opens any element by name, for a <c>using</c> block: <c>using (h.tag("sl-card")) { ... }</c>.</summary>
+    public Tag tag(string name, params ReadOnlySpan<Attr> attrs) => Open(CheckTagName(name), attrs);
+
+    private static string CheckTagName(string name)
+    {
+        Attr.CheckName(name);
+        if (!char.IsAsciiLetter(name[0]))
+            throw new ArgumentException($"\"{name}\" can't be an element: the name must start with a letter.", nameof(name));
+        if (Rules.HasItsOwnFunction.Contains(name))
+            throw new ArgumentException($"<{name}> follows its own rules. Write h.{name.ToLowerInvariant()}(...).", nameof(name));
+        return name;
+    }
+
+    // Elements: every function in Html.Elements.cs is one of these
+
+    /// <summary>
+    /// What a complete element returns, so that it can go in a hole: <c>h.p($"Hi {h.strong(name)}")</c>. It holds nothing:
+    /// the element has already been written, exactly where the hole is.
+    /// <c>default</c> writes nothing, which makes a condition: <c>{(isNew ? h.strong("New") : default)}</c>.
+    /// </summary>
+    /// <remarks>It is a ref struct so that an element in an ordinary string, <c>string s = $"{h.b("x")}"</c>, doesn't compile.</remarks>
+    public readonly ref struct Written
+    {
+    }
+
+    /// <summary>
+    /// An open element. Put it in a <c>using</c>, and the end of the block writes the end tag.
+    /// <c>default</c> writes nothing, which makes an optional wrapper: <c>using (url != null ? h.a(_href(url)) : default)</c>.
+    /// </summary>
+    public readonly struct Tag : IDisposable
+    {
+        private readonly Html? _h;
+        private readonly int _depth;
+
+        internal Tag(Html h, int depth)
+        {
+            _h = h;
+            _depth = depth;
+        }
+
+        /// <summary>Writes the end tag. Throws if an element inside is still open.</summary>
+        public void Dispose() => _h?.Close(_depth);
+    }
+
+    private Tag Open(string name, scoped ReadOnlySpan<Attr> attrs)
+    {
+        StartTag(name, attrs);
+        if (_indented)
+            _last = Rules.IsInline(name) ? Last.Text : Last.BlockStart;
+        if (_depth == _open.Length)
+            Array.Resize(ref _open, _depth * 2);
+        _open[_depth++] = name;
+        return new Tag(this, _depth);
+    }
+
+    private void Close(int depth)
+    {
+        if (_depth != depth)
+            WrongOrder(depth);
+        var name = _open[--_depth];
+        if (_indented)
+            BreakBeforeEndTag(name);
+        EndTag(name);
+        if (_indented && Rules.IsInvisible(name))
+            _last = Last.Text;
+    }
+
+    private Written Element(string name, string? text, scoped ReadOnlySpan<Attr> attrs)
+    {
+        StartTag(name, attrs);
+        AppendEscaped(text, SpecialInText);
+        EndTag(name);
+        return default;
+    }
+
+    // C# ran the holes before this call, so the content is already in the buffer, from content.Start on.
+    // The start tag is written after it, then the two swap places.
+    private Written Element(string name, scoped ref Content content, scoped ReadOnlySpan<Attr> attrs)
+    {
+        int start = PositionOf(in content);
+        int contentLength = _length - start;
+        _last = content.Before;
+        StartTag(name, attrs);
+        int tagLength = _length - start - contentLength;
+
+        char[]? rented = null;
+        Span<char> tag = tagLength <= 256 ? stackalloc char[tagLength] : (rented = ArrayPool<char>.Shared.Rent(tagLength)).AsSpan(0, tagLength);
+        _buffer.AsSpan(start + contentLength, tagLength).CopyTo(tag);
+        _buffer.AsSpan(start, contentLength).CopyTo(_buffer.AsSpan(start + tagLength));
+        tag.CopyTo(_buffer.AsSpan(start));
+        if (rented != null)
+            ArrayPool<char>.Shared.Return(rented);
+
+        EndTag(name);
+        return default;
+    }
+
+    // Elements that never have content: <br>, <img>.
+    private Written Void(string name, scoped ReadOnlySpan<Attr> attrs)
+    {
+        StartTag(name, attrs);
+        if (_indented)
+            _last = After(name);
+        return default;
+    }
+
+    // Browsers drop one line break right after <textarea> and <pre>. If the text starts with one, a second keeps the text as it is.
+    private Written Verbatim(string name, string? text, scoped ReadOnlySpan<Attr> attrs)
+    {
+        StartTag(name, attrs);
+        if (text is ['\n' or '\r', ..])
+            Append('\n');
+        AppendEscaped(text, SpecialInText);
+        EndTag(name);
+        return default;
+    }
+
+    private Written Verbatim(string name, scoped ref Content content, scoped ReadOnlySpan<Attr> attrs)
+    {
+        int start = PositionOf(in content);
+        if (start < _length && _buffer[start] is '\n' or '\r')
+        {
+            Append(' ');
+            _buffer.AsSpan(start, _length - start - 1).CopyTo(_buffer.AsSpan(start + 1));
+            _buffer[start] = '\n';
+        }
+        return Element(name, ref content, attrs);
+    }
+
+    // Browsers don't decode entities in <script> and <style>, so code is written as it is, except for what could end
+    // the element early: "</script" becomes "<\/script", and "<!--" in a script becomes "<\u0021--". Inside a JavaScript
+    // or JSON string, which is where they turn up, both still mean the same.
+    private Written Code(string name, string? code, scoped ReadOnlySpan<Attr> attrs)
+    {
+        StartTag(name, attrs);
+        var rest = code.AsSpan();
+        int i;
+        while ((i = rest.IndexOf('<')) >= 0)
+        {
+            Append(rest[..(i + 1)]);
+            rest = rest[(i + 1)..];
+            if (rest is ['/', ..] && rest[1..].StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            {
+                Append('\\');
+            }
+            else if (name == "script" && rest.StartsWith("!--"))
+            {
+                Append("\\u0021");
+                rest = rest[1..];
+            }
+        }
+        Append(rest);
+        EndTag(name);
+        return default;
+    }
+
+    private int PositionOf(in Content content)
+    {
+        long start = content.Start - _flushed;
+        if (start < 0)
+            throw new InvalidOperationException("The page was flushed from inside an element's $\"...\", so its start tag can't be written any more. Flush between elements.");
+        return (int)start;
+    }
+
+    private void StartTag(string name, scoped ReadOnlySpan<Attr> attrs)
+    {
+        if (_indented)
+            BreakBeforeStartTag(name);
+
+        var start = Reserve(name.Length + 1);
+        start[0] = '<';
+        name.CopyTo(start[1..]);
+
         bool classWritten = false;
         for (int i = 0; i < attrs.Length; i++)
         {
-            var a = attrs[i];
-            if (a.Name == null)
+            ref readonly var attr = ref attrs[i];
+            if (attr.Name == null)
                 continue;
 
-            if (a.Name == "class")
+            if (attr.Name == "class" && attr.Prefix == null)
             {
-                // Several _class values add up into one attribute, written in place, no string built.
-                if (classWritten)
-                    continue;
+                if (!classWritten)
+                    Classes(attrs[i..]);
                 classWritten = true;
-                _out.Write(" class=\"");
-                bool first = true;
-                for (int j = i; j < attrs.Length; j++)
-                {
-                    if (attrs[j].Name != "class")
-                        continue;
-                    if (!first)
-                        _out.Write(' ');
-                    Escape(attrs[j].Value, inAttribute: true);
-                    first = false;
-                }
-                _out.Write('"');
                 continue;
             }
 
-            _out.Write(' ');
-            if (a.Prefix != null)
-                _out.Write(a.Prefix);
-            _out.Write(a.Name);
-            if (!a.Bare)
+            Append(' ');
+            if (attr.Prefix != null)
+                Append(attr.Prefix);
+            if (attr.Value == null)
             {
-                _out.Write("=\"");
-                Escape(a.Value, inAttribute: true);
-                _out.Write('"');
+                Append(attr.Name);
+                continue;
             }
+            var assignment = Reserve(attr.Name.Length + 2);
+            attr.Name.CopyTo(assignment);
+            assignment[^2] = '=';
+            assignment[^1] = '"';
+            AppendEscaped(attr.Value, SpecialInAttribute);
+            Append('"');
         }
-        _out.Write('>');
+
+        Append('>');
     }
 
-    // Same escaping as FluentHtml's HtmlWriter.
-    private void Escape(string value, bool inAttribute)
+    // Several _class on one element add up: class="btn active".
+    private void Classes(scoped ReadOnlySpan<Attr> attrs)
     {
-        int start = 0;
-        for (int i = 0; i < value.Length; i++)
+        Append(" class=\"");
+        bool first = true;
+        foreach (ref readonly var attr in attrs)
         {
-            string entity;
-            switch (value[i])
-            {
-                case '&': entity = "&amp;"; break;
-                case '<': entity = "&lt;"; break;
-                case '>': entity = "&gt;"; break;
-                case '"' when inAttribute: entity = "&quot;"; break;
-                default: continue;
-            }
-            Segment(value, start, i - start);
-            _out.Write(entity);
-            start = i + 1;
+            if (attr.Name != "class" || attr.Prefix != null || string.IsNullOrEmpty(attr.Value))
+                continue;
+            if (!first)
+                Append(' ');
+            AppendEscaped(attr.Value, SpecialInAttribute);
+            first = false;
         }
-        if (start == 0)
-            _out.Write(value);
-        else
-            Segment(value, start, value.Length - start);
+        Append('"');
     }
 
-    private void Segment(string value, int start, int length)
+    private void EndTag(string name)
     {
-        if (length <= 0)
-            return;
-        if (_buffer == null || _buffer.Length < length)
-            _buffer = new char[Math.Max(length, 256)];
-        value.CopyTo(start, _buffer, 0, length);
-        _out.Write(_buffer, 0, length);
+        var end = Reserve(name.Length + 3);
+        end[0] = '<';
+        end[1] = '/';
+        name.CopyTo(end[2..]);
+        end[^1] = '>';
+        if (_indented)
+            _last = After(name);
+    }
+
+    // Mistakes
+
+    private void WrongOrder(int depth)
+    {
+        if (_depth < depth)
+            throw new InvalidOperationException("This element was already closed. Its Tag was disposed twice, or after the element around it.");
+
+        // Keeps the stack trace of this place, so the error still shows which block it was.
+        _mistake ??= (InvalidOperationException)ExceptionDispatchInfo.SetCurrentStackTrace(StillOpen(_open[depth], _open[depth - 1]));
+        _depth = depth;
+    }
+
+    private void ThrowMistake()
+    {
+        if (_mistake != null)
+            ExceptionDispatchInfo.Throw(_mistake);
+    }
+
+    private static InvalidOperationException StillOpen(string name, string? inside)
+    {
+        string call = name.Contains('-') ? $"h.tag(\"{name}\", " : $"h.{name}(";
+        return new InvalidOperationException(
+            $"<{name}> is still open at the end of {(inside == null ? "the page" : $"<{inside}>")}. " +
+            $"An element without text needs a using: using ({call}...)) {{ ... }}." +
+            (name is "html" or "head" ? "" : $" For an empty element, give it an empty text: {call}\"\", ...)."));
+    }
+
+    // The buffer
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Append(char c)
+    {
+        if (_length >= _buffer.Length)
+            Grow(1);
+        _buffer[_length++] = c;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Append(scoped ReadOnlySpan<char> s)
+    {
+        if (s.Length > _buffer.Length - _length)
+            Grow(s.Length);
+        s.CopyTo(_buffer.AsSpan(_length));
+        _length += s.Length;
+    }
+
+    // Room for a whole tag at once: one check instead of one for each piece.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Span<char> Reserve(int length)
+    {
+        if (length > _buffer.Length - _length)
+            Grow(length);
+        var room = _buffer.AsSpan(_length, length);
+        _length += length;
+        return room;
+    }
+
+    private void AppendEscaped(scoped ReadOnlySpan<char> s, SearchValues<char> special)
+    {
+        int i;
+        while ((i = s.IndexOfAny(special)) >= 0)
+        {
+            Append(s[..i]);
+            Append(s[i] switch { '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", _ => "&quot;" });
+            s = s[(i + 1)..];
+        }
+        Append(s);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Grow(int needed)
+    {
+        ObjectDisposedException.ThrowIf(_buffer.Length == 0, this);
+        var bigger = ArrayPool<char>.Shared.Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_length + needed), Array.MaxLength));
+        _buffer.AsSpan(0, _length).CopyTo(bigger);
+        ArrayPool<char>.Shared.Return(_buffer);
+        _buffer = bigger;
     }
 }

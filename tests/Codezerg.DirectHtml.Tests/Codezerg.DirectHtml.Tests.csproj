@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Build endpoints at compile time, as Native AOT and one-file apps (dotnet run app.cs) do. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml\Codezerg.DirectHtml.csproj" />
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml.AspNetCore\Codezerg.DirectHtml.AspNetCore.csproj" />
+    <!-- As a library, to run it in MistakeTests, and as an analyzer, to check the tests themselves. -->
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml.Analyzers\Codezerg.DirectHtml.Analyzers.csproj" />
+    <ProjectReference Include="..\..\src\Codezerg.DirectHtml.Analyzers\Codezerg.DirectHtml.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- The lists from the HTML Standard that StandardTests checks against. -->
+    <EmbeddedResource Include="HtmlStandard.txt" />
+    <Using Include="Xunit" />
+    <Using Include="Codezerg.DirectHtml.Attrs" Static="true" />
+  </ItemGroup>
+
+</Project>

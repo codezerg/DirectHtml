@@ -1,4 +1,4 @@
-// The same page written with DirectHtml (src/Codezerg.DirectHtml). Data formatting is kept identical to the
+// The same page written with DirectHtml as it was then (Writer/). Data formatting is kept identical to the
 // library page (same ToString calls, same interpolated strings), so only the structure differs.
 using System.Globalization;
 using Spike.Library;

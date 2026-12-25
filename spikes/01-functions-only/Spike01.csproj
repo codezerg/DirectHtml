@@ -9,10 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
+    <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
     <!-- For the comparison and the mixing checks: the published FluentHtml. -->
     <PackageReference Include="Codezerg.FluentHtml" Version="1.0.0" />
-    <ProjectReference Include="..\..\src\Codezerg.DirectHtml\Codezerg.DirectHtml.csproj" />
   </ItemGroup>
 
 </Project>

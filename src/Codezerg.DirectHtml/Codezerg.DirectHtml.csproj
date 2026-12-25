@@ -1,20 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- .NET 8 and 9 left support on 2026-11-10. Which versions to support is an open question in the design. -->
     <TargetFramework>net10.0</TargetFramework>
-    <Nullable>disable</Nullable>
-
     <PackageId>Codezerg.DirectHtml</PackageId>
-    <Version>0.1.0</Version>
-    <Authors>codezerg</Authors>
-    <Copyright>Copyright (c) 2026 codezerg</Copyright>
-    <Description>HTML written straight to the output from plain C# functions. No objects, no templates, no build step. The sister of Codezerg.FluentHtml.</Description>
-    <PackageTags>html;htmx;html-writer;server-side-rendering;zero-allocation</PackageTags>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/codezerg/DirectHtml</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/codezerg/DirectHtml</RepositoryUrl>
-    <RepositoryType>git</RepositoryType>
+    <Description>HTML written straight to the output from plain C# functions. About as fast as a hand-written StringBuilder, and nothing is allocated for the page's structure. No templates, no build step. Every htmx attribute included.</Description>
+    <PackageTags>html;htmx;html-writer;view-engine;server-side-rendering;zero-allocation;performance;razor-alternative</PackageTags>
   </PropertyGroup>
+
+  <!-- The analyzer that turns a forgotten using into a compile error ships inside this package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Codezerg.DirectHtml.Analyzers\Codezerg.DirectHtml.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="..\Codezerg.DirectHtml.Analyzers\bin\$(Configuration)\netstandard2.0\Codezerg.DirectHtml.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
 
 </Project>
