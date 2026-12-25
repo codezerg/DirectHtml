@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:project ../src/Codezerg.DirectHtml.AspNetCore/Codezerg.DirectHtml.AspNetCore.csproj
+#:package Codezerg.DirectHtml.AspNetCore@1.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 

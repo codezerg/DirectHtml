@@ -31,7 +31,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # Once the examples use the NuGet package, this points them back at this commit's source.
+      # The examples use the NuGet package, so that they can be copied anywhere. This points them at this commit's source.
       - name: Point the examples at the source
         run: |
           sed -i 's|^#:package Codezerg.DirectHtml.AspNetCore@.*|#:project ../src/Codezerg.DirectHtml.AspNetCore/Codezerg.DirectHtml.AspNetCore.csproj|' examples/*.cs

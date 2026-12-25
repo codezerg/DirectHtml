@@ -2,6 +2,7 @@
 
 # DirectHtml
 
+[![NuGet](https://img.shields.io/nuget/v/Codezerg.DirectHtml.AspNetCore.svg?label=nuget)](https://www.nuget.org/packages/Codezerg.DirectHtml.AspNetCore)
 [![CI](https://github.com/codezerg/DirectHtml/actions/workflows/ci.yml/badge.svg)](https://github.com/codezerg/DirectHtml/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/codezerg/DirectHtml/blob/main/LICENSE)
 
@@ -49,7 +50,7 @@ static void Counter(Html h, int count) =>
     h.button($"Clicks: {count}", _hx_post("/click"), _hx_swap("outerHTML"));
 ```
 
-> **Not on NuGet yet.** Until it is, clone this repo and run `dotnet run examples/counter.cs`.
+Save it as `app.cs` and run `dotnet run app.cs`. It needs the .NET 10 SDK, and nothing else.
 
 ## The one rule to remember
 
@@ -103,6 +104,22 @@ if (user.IsAdmin)
 ```
 
 That's the whole library. Every element, attribute and event in the [HTML Standard](https://html.spec.whatwg.org/multipage/indices.html) is there, checked by a test, and your editor explains each one as you type.
+
+## Install
+
+For a web app:
+
+```
+dotnet add package Codezerg.DirectHtml.AspNetCore
+```
+
+It brings the core package with it. To write HTML anywhere else, such as emails, reports or static sites, use the core package on its own:
+
+```
+dotnet add package Codezerg.DirectHtml
+```
+
+Both need .NET 10 or later. For older versions and .NET Framework there is [FluentHtml](https://github.com/codezerg/FluentHtml).
 
 ## Components are functions
 
@@ -332,7 +349,7 @@ In one page, use one or the other. To put a FluentHtml element in a DirectHtml p
 
 ## Examples
 
-Each example is one file. From a clone, run `dotnet run examples/<name>.cs`.
+Each example is one file. Copy it anywhere and run `dotnet run <name>.cs`.
 
 | Example | What it shows |
 |---|---|

@@ -26,6 +26,7 @@ dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf       # times and 
 - `src/Codezerg.DirectHtml.Analyzers/`: DH0001, a forgotten `using`, and DH0002, a part of the page that nothing awaits. Ships inside the core package.
 - `src/Codezerg.DirectHtml.AspNetCore/`: `Results.Html`, htmx request and response headers. AOT-compatible.
 - `tests/`: `MistakeTests` compiles wrong code and expects errors. `StandardTests` checks elements and attributes against `HtmlStandard.txt`. `ReadmeTests` holds the README's examples.
+- `examples/`: one-file apps. They use the NuGet package, so that users can copy them anywhere; CI points them at the current source. To try local changes in one, replace its `#:package` line with `#:project ../src/Codezerg.DirectHtml.AspNetCore/Codezerg.DirectHtml.AspNetCore.csproj`.
 - `spikes/`: the experiments behind the design, each with a `RESULTS.md`. They keep their own small writers and don't use `src/`.
 
 ## How the writer works
@@ -48,14 +49,14 @@ dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf       # times and 
 
 ## Rules
 
-- Not on NuGet; publish only when Gregory says so.
+- Publish only when Gregory says so.
 - Commits use the author name `Gregory` (repo-local git config), as in FluentHtml.
 - Write dates as `YYYY-MM-DD`.
 
 ## Releasing
 
-1. Set `<Version>` in `src/Directory.Build.props`, and `#:package Codezerg.DirectHtml.AspNetCore@<version>` in `README.md` and `examples/*.cs`. **First release only:** the examples still have a `#:project` line, which becomes the `#:package` line; take the "Not on NuGet yet" note out of the README, and add the install commands and a NuGet badge.
+1. Set `<Version>` in `src/Directory.Build.props`, and `#:package Codezerg.DirectHtml.AspNetCore@<version>` in `README.md` and `examples/*.cs`.
 2. Commit and push, and wait for CI to pass.
-3. Publish a GitHub release tagged `v<version>`. `.github/workflows/publish.yml` checks that everything agrees, tests, packs and pushes both packages through Trusted Publishing. nuget.org needs a policy for this repo first (owner `codezerg`, repo `DirectHtml`, workflow `publish.yml`, glob `Codezerg.DirectHtml*`), and the repo needs the secret `NUGET_USER`.
+3. Publish a GitHub release tagged `v<version>`. `.github/workflows/publish.yml` checks that everything agrees, tests, packs and pushes both packages through Trusted Publishing.
 
 A version can't be replaced or deleted on nuget.org once pushed, only unlisted.
