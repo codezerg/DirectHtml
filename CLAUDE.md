@@ -2,9 +2,7 @@
 
 ## What this is
 
-DirectHtml writes HTML straight to the output from plain C# functions. Each call writes its tag as it runs and nothing is kept, so a page costs about what a hand-written `StringBuilder` costs. It is the sister of FluentHtml (`C:\GitHub\FluentHtml`), which builds the page as objects first.
-
-The design and its decisions live in Gregory's meta repo: `C:\GitHub\meta\ideas\directhtml.md`.
+DirectHtml writes HTML straight to the output from plain C# functions. Each call writes its tag as it runs and nothing is kept, so a page costs about what a hand-written `StringBuilder` costs. It is the sister of [FluentHtml](https://github.com/codezerg/FluentHtml), which builds the page as objects first.
 
 **No magic:** every function maps to HTML directly. Nothing inferred, nothing hidden. **Pleasant to use:** between two designs, pick the one a C# developer would guess. **Fast:** the structure of a page allocates nothing, and a test checks it.
 
