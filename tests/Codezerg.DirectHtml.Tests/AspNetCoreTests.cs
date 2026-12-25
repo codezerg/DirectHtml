@@ -161,6 +161,43 @@ public class AspNetCoreTests
         Assert.Equal("<p>second</p></body>", await new StreamReader(body).ReadToEndAsync());
     }
 
+    // Kestrel refuses synchronous writes to the body, so this also shows that FlushAsync makes none.
+    [Fact]
+    public async Task A_long_page_can_go_to_the_response_body()
+    {
+        await using var app = await StartAsync(app => app.MapGet("/", async (HttpContext context) =>
+        {
+            using var h = new Html(context.Response.Body, context.RequestAborted);
+            for (int i = 0; i < 20_000; i++)
+            {
+                h.p($"Row {i}");
+                if (i % 5000 == 0)
+                    await h.FlushAsync();
+            }
+            h.CheckClosed();
+            await h.FlushAsync();
+        }), kestrel: true);
+        Assert.Equal(string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<p>Row {i}</p>")), await Client(app, kestrel: true).GetStringAsync("/"));
+    }
+
+    [Theory]
+    [InlineData(100, HttpStatusCode.OK)]
+    [InlineData(int.MaxValue, HttpStatusCode.InternalServerError)]
+    public async Task A_buffer_with_a_size_must_be_flushed_before_it_is_full_in_a_response(int rowsPerFlush, HttpStatusCode status)
+    {
+        await using var app = await StartAsync(app => app.MapGet("/", async (HttpContext context) =>
+        {
+            using var h = new Html(context.Response.Body, bufferSize: 4096, context.RequestAborted);
+            for (int i = 1; i <= 1000; i++)
+            {
+                h.p($"Row {i}");
+                if (i % rowsPerFlush == 0)
+                    await h.FlushAsync();
+            }
+        }), kestrel: true);
+        Assert.Equal(status, (await Client(app, kestrel: true).GetAsync("/")).StatusCode);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -25,6 +25,8 @@ public sealed partial class Html
         {
             _h = h;
             Start = h._flushed + h._length;
+            if (h._openTexts++ == 0)
+                h._firstOpenText = Start;
             Before = h._last;
             h._last = Last.Text;
         }

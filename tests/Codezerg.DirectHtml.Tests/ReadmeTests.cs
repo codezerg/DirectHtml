@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -162,6 +163,30 @@ public class ReadmeTests
     }
 
     private static void NotFound(Html h) => h.p("Not here");
+
+    [Fact]
+    public async Task To_a_stream()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            Product[] products = [new(1, "Café", "Good")];
+            {
+                await using var stream = new GZipStream(File.Create(path), CompressionLevel.Optimal);
+                using var h = new Html(stream);
+                Home(h, products);
+                h.CheckClosed();
+                await h.FlushAsync();
+            }
+
+            using var reader = new StreamReader(new GZipStream(File.OpenRead(path), CompressionMode.Decompress));
+            Assert.Equal(Html.Render(h => Home(h, products)), await reader.ReadToEndAsync());
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 
     [Fact]
     public async Task Asp_net_core()

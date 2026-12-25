@@ -104,6 +104,8 @@ Layout(h, "Shop", () =>
 - `string html = Html.Render(h => Page(h, data));`
 - `string html = await Html.RenderAsync(async h => { ... });` or `await Html.RenderAsync(h => PageAsync(h, data))` for pages that await.
 - `Html.Render(textWriter, h => Page(h, data));`
+- To a `Stream`, as UTF-8: `using var h = new Html(stream); Page(h, data); h.CheckClosed(); await h.FlushAsync();`. Nothing is sent before the flush, and the stream stays open.
+- `new Html(stream, bufferSize: 4096)` keeps only about that many characters in memory and writes them to the stream when they are full. For files, not for an HTTP response: there, `await h.FlushAsync()` every few hundred rows.
 - `Html.RenderIndented(h => Page(h, data))`: with line breaks, to read in a console or a test.
 
 ## ASP.NET Core (Codezerg.DirectHtml.AspNetCore)

@@ -12,7 +12,7 @@ A whole web app, in one file:
 
 ```csharp
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.0.0
+#:package Codezerg.DirectHtml.AspNetCore@1.1.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -298,6 +298,18 @@ string pretty = Html.RenderIndented(h => Invoice(h, order));      // with line b
 using var file = File.CreateText("index.html");                   // to a file, or any other TextWriter
 Html.Render(file, h => Home(h, posts));
 ```
+
+For a `Stream`, such as a file you compress as you write it, create the writer yourself. The page is sent as UTF-8 when you flush:
+
+```csharp
+await using var stream = new GZipStream(File.Create("index.html.gz"), CompressionLevel.Optimal);
+using var h = new Html(stream);
+Home(h, posts);
+h.CheckClosed();                                                  // throws if an element is still open
+await h.FlushAsync();                                             // or h.Flush(), in code that doesn't await
+```
+
+The page stays in memory until then. For a very long one, set how much: `new Html(stream, bufferSize: 4096)` writes to the stream each time about 4,096 characters are full. A page that fails midway has then already been written in part. In ASP.NET Core, use `await h.FlushAsync()` instead, because a response refuses to be written to without `await`.
 
 ## Speed
 

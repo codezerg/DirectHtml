@@ -26,12 +26,21 @@ public sealed partial class Html : IDisposable
 
     private readonly TextWriter? _textWriter;
     private readonly PipeWriter? _pipeWriter;
+    private readonly Stream? _stream;
     private readonly CancellationToken _cancellationToken;
 
     // The page so far, or since the last flush.
     private char[] _buffer = ArrayPool<char>.Shared.Rent(16 * 1024);
     private int _length;
     private long _flushed;
+
+    // The size the buffer keeps to, sending what is finished when it's full. 0 for a buffer that grows with the page.
+    private readonly int _bufferSize;
+
+    // How many $"..." are being written, one inside the other, and where the outermost starts. From there on the page can
+    // still move, because a start tag is to come in front.
+    private int _openTexts;
+    private long _firstOpenText;
 
     // The open elements, outermost first.
     private string[] _open = new string[16];
@@ -57,6 +66,34 @@ public sealed partial class Html : IDisposable
     {
         _pipeWriter = output ?? throw new ArgumentNullException(nameof(output));
         _cancellationToken = cancellationToken;
+    }
+
+    /// <summary>
+    /// A writer that sends UTF-8 to a file, a <c>GZipStream</c> or any other <see cref="Stream"/>. Nothing is sent until
+    /// <see cref="Flush"/> or <see cref="FlushAsync"/>, and the stream stays open: closing it is up to you.
+    /// Once <paramref name="cancellationToken"/> is cancelled, both throw, so a long page stops.
+    /// </summary>
+    public Html(Stream output, CancellationToken cancellationToken = default)
+    {
+        _stream = output ?? throw new ArgumentNullException(nameof(output));
+        _cancellationToken = cancellationToken;
+    }
+
+    /// <summary>
+    /// A writer that keeps at most about <paramref name="bufferSize"/> characters of the page in memory. When they are full, they
+    /// are written to the stream, and the page goes on: <c>new Html(file, bufferSize: 4096)</c>. The buffer grows only for a single
+    /// text or <c>$"..."</c> that is longer, and then goes back to its size. End with <see cref="Flush"/> or <see cref="FlushAsync"/> as always.
+    /// </summary>
+    /// <remarks>
+    /// A page that fails midway has then already been sent in part. A full buffer is written without <c>await</c>, which ASP.NET Core
+    /// refuses for a response: there, call <see cref="FlushAsync"/> before the buffer is full, or use <c>Results.Html</c>.
+    /// </remarks>
+    public Html(Stream output, int bufferSize, CancellationToken cancellationToken = default) : this(output, cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferSize);
+        ArrayPool<char>.Shared.Return(_buffer);
+        _buffer = ArrayPool<char>.Shared.Rent(bufferSize);
+        _bufferSize = _buffer.Length;       // the pool rounds up
     }
 
     private Html(bool indented) => _indented = indented;
@@ -139,14 +176,16 @@ public sealed partial class Html : IDisposable
             throw StillOpen(_open[0], null);
     }
 
-    /// <summary>True once <see cref="Flush"/> or <see cref="FlushAsync"/> has sent part of the page.</summary>
+    /// <summary>True once part of the page has been sent, by <see cref="Flush"/>, <see cref="FlushAsync"/> or a full buffer.</summary>
     public bool HasFlushed => _flushed > 0;
 
     /// <summary>The size in UTF-8 of what has been written since the last flush, such as for a Content-Length header.</summary>
     public int GetByteCount() => Encoding.UTF8.GetByteCount(_buffer, 0, Sendable);
 
     // An emoji is two chars. If the last one written is only the first half, it waits for the second.
-    private int Sendable => _length > 0 && char.IsHighSurrogate(_buffer[_length - 1]) ? _length - 1 : _length;
+    private int Sendable => SendableOf(_length);
+
+    private int SendableOf(int length) => length > 0 && char.IsHighSurrogate(_buffer[length - 1]) ? length - 1 : length;
 
     /// <summary>
     /// Sends what has been written so far, so the browser can start on it: after the <c>&lt;head&gt;</c>, or every few hundred rows.
@@ -167,6 +206,23 @@ public sealed partial class Html : IDisposable
             MarkFlushed(length);
             await _pipeWriter.FlushAsync(cancellationToken.CanBeCanceled ? cancellationToken : _cancellationToken).ConfigureAwait(false);
         }
+        else if (_stream != null)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var token = cancellationToken.CanBeCanceled ? cancellationToken : _cancellationToken;
+            var bytes = TakeBytes(_length, out int count);
+            try
+            {
+                await _stream.WriteAsync(bytes.AsMemory(0, count), token).ConfigureAwait(false);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(bytes);
+            }
+            await _stream.FlushAsync(token).ConfigureAwait(false);
+        }
         else if (_textWriter != null)
         {
             await _textWriter.WriteAsync(_buffer.AsMemory(0, _length), cancellationToken).ConfigureAwait(false);
@@ -175,17 +231,51 @@ public sealed partial class Html : IDisposable
         }
     }
 
-    /// <summary><see cref="FlushAsync"/> for a <see cref="TextWriter"/>, without waiting. An HTTP response needs <see cref="FlushAsync"/>.</summary>
+    /// <summary>
+    /// <see cref="FlushAsync"/> for a <see cref="TextWriter"/> or a <see cref="Stream"/>, in code that doesn't await.
+    /// An HTTP response needs <see cref="FlushAsync"/>.
+    /// </summary>
     public void Flush()
     {
         if (_pipeWriter != null)
             throw new InvalidOperationException("This page is sent asynchronously. Write: await h.FlushAsync()");
         ThrowMistake();
-        if (_textWriter == null)
-            return;
-        _textWriter.Write(_buffer, 0, _length);
-        MarkFlushed(_length);
-        _textWriter.Flush();
+        if (_stream != null)
+        {
+            WriteToStream(_length);
+            _stream.Flush();
+        }
+        else if (_textWriter != null)
+        {
+            _textWriter.Write(_buffer, 0, _length);
+            MarkFlushed(_length);
+            _textWriter.Flush();
+        }
+    }
+
+    private void WriteToStream(int length)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        var bytes = TakeBytes(length, out int count);
+        try
+        {
+            _stream!.Write(bytes, 0, count);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    // The first part of the buffer as UTF-8, in an array from the pool, for a stream. It counts as flushed from here on: when
+    // a stream fails halfway, nobody knows how much of it was sent.
+    private byte[] TakeBytes(int length, out int count)
+    {
+        length = SendableOf(length);
+        var bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(_buffer, 0, length));
+        count = Encoding.UTF8.GetBytes(_buffer, 0, length, bytes, 0);
+        MarkFlushed(length);
+        return bytes;
     }
 
     private void MarkFlushed(int length)
@@ -227,7 +317,11 @@ public sealed partial class Html : IDisposable
     }
 
     /// <summary>Text with values and elements in the holes: <c>h.text($"Read the {h.a("docs", _href("/docs"))}.")</c>.</summary>
-    public Written text([InterpolatedStringHandlerArgument("")] scoped ref Content text) => default;   // the holes have already written it
+    public Written text([InterpolatedStringHandlerArgument("")] scoped ref Content text)
+    {
+        _openTexts--;       // the holes have already written it
+        return default;
+    }
 
     /// <summary>HTML written as it is, not encoded. Only for HTML you trust: an SVG icon, Markdown output, a cached fragment.</summary>
     public Written raw(string? html)
@@ -357,10 +451,10 @@ public sealed partial class Html : IDisposable
     // The start tag is written after it, then the two swap places.
     private Written Element(string name, scoped ref Content content, scoped ReadOnlySpan<Attr> attrs)
     {
-        int start = PositionOf(in content);
-        int contentLength = _length - start;
+        int contentLength = _length - PositionOf(in content);
         _last = content.Before;
         StartTag(name, attrs);
+        int start = PositionOf(in content);         // only now: a full buffer may have been sent up to here
         int tagLength = _length - start - contentLength;
 
         char[]? rented = null;
@@ -371,6 +465,7 @@ public sealed partial class Html : IDisposable
         if (rented != null)
             ArrayPool<char>.Shared.Return(rented);
 
+        _openTexts--;
         EndTag(name);
         return default;
     }
@@ -401,6 +496,7 @@ public sealed partial class Html : IDisposable
         if (start < _length && _buffer[start] is '\n' or '\r')
         {
             Append(' ');
+            start = PositionOf(in content);
             _buffer.AsSpan(start, _length - start - 1).CopyTo(_buffer.AsSpan(start + 1));
             _buffer[start] = '\n';
         }
@@ -586,9 +682,30 @@ public sealed partial class Html : IDisposable
     private void Grow(int needed)
     {
         ObjectDisposedException.ThrowIf(_buffer.Length == 0, this);
-        var bigger = ArrayPool<char>.Shared.Rent((int)Math.Min(Math.Max(_buffer.Length * 2L, (long)_length + needed), Array.MaxLength));
-        _buffer.AsSpan(0, _length).CopyTo(bigger);
+        long size = Math.Max(_buffer.Length * 2L, (long)_length + needed);
+        if (_bufferSize > 0)
+        {
+            SendFinished();
+            long room = (long)_length + needed;
+            if (room <= _bufferSize)
+                size = _bufferSize;             // also after one long text: back to the size that was asked for
+            else if (room <= _buffer.Length)
+                return;
+            if (size == _buffer.Length)
+                return;
+        }
+
+        var other = ArrayPool<char>.Shared.Rent((int)Math.Min(size, Array.MaxLength));
+        _buffer.AsSpan(0, _length).CopyTo(other);
         ArrayPool<char>.Shared.Return(_buffer);
-        _buffer = bigger;
+        _buffer = other;
+    }
+
+    // Sends what can't move any more: everything, or everything before the $"..." that is being written.
+    private void SendFinished()
+    {
+        long finished = _openTexts > 0 ? _firstOpenText - _flushed : _length;
+        if (finished > 0)
+            WriteToStream((int)finished);
     }
 }
