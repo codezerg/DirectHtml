@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipelines;
 using System.Text;
 
@@ -6,17 +7,13 @@ namespace Codezerg.DirectHtml.Tests;
 public class OutputTests
 {
     [Fact]
-    public void To_a_text_writer()
+    public async Task To_a_text_writer()
     {
         var output = new StringWriter();
         Html.Render(output, h => h.p("Hi"));
         Assert.Equal("<p>Hi</p>", output.ToString());
-    }
 
-    [Fact]
-    public async Task To_a_text_writer_from_an_async_page()
-    {
-        var output = new StringWriter();
+        output = new StringWriter();
         await Html.RenderAsync(output, async h =>
         {
             using (h.div())
@@ -24,7 +21,6 @@ public class OutputTests
                 h.p("1");
                 await h.FlushAsync();
                 Assert.Equal("<div><p>1</p>", output.ToString());
-                Assert.True(h.HasFlushed);
                 h.p("2");
             }
         });
@@ -32,55 +28,52 @@ public class OutputTests
     }
 
     [Fact]
-    public void Nothing_is_sent_when_the_page_fails()
+    public async Task To_a_stream_as_utf8()
     {
-        var output = new StringWriter();
-        Assert.Throws<FormatException>(() => Html.Render(output, h => { h.p("Hi"); h.p($"{int.Parse("x")}"); }));
-        Assert.Throws<InvalidOperationException>(() => Html.Render(output, h => { var open = h.div(); }));
-        Assert.Equal("", output.ToString());
+        static void Page(Html h) { for (int i = 0; i < 5000; i++) h.p($"Café {i} 🎉"); }
+        var expected = Encoding.UTF8.GetBytes(Html.Render(Page));
+
+        var stream = new MemoryStream();
+        Html.Render(stream, Page);
+        Assert.True(stream.CanWrite);       // still open
+        Assert.Equal(expected, stream.ToArray());
+
+        stream = new MemoryStream();
+        await Html.RenderAsync(stream, async h => { Page(h); await h.FlushAsync(); });
+        Assert.Equal(expected, stream.ToArray());
     }
 
     [Fact]
-    public async Task To_a_pipe_as_utf8()
+    public async Task To_a_buffer_and_to_a_pipe()
     {
-        var stream = new MemoryStream();
-        var pipe = PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true));
-        using (var h = new Html(pipe))
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var h = new Html(buffer)) { h.p("Café"); h.Flush(); }
+        Assert.Equal("<p>Café</p>", Encoding.UTF8.GetString(buffer.WrittenSpan));
+
+        // A pipe sends when it is flushed, which takes an await.
+        var pipe = new Pipe();
+        using (var h = new Html(pipe.Writer))
         {
-            for (int i = 0; i < 5000; i++)
-                h.p($"Café {i} 🎉");
-            Assert.Equal(Encoding.UTF8.GetByteCount(h.ToString()), h.GetByteCount());
-            await h.FlushAsync();
-            h.p("end");
-            await h.FlushAsync();
+            h.p("Café");
             Assert.Throws<InvalidOperationException>(h.Flush);
+            await h.FlushAsync();
+            Assert.True(pipe.Reader.TryRead(out var read));
+            Assert.Equal("<p>Café</p>", Encoding.UTF8.GetString(read.Buffer));
         }
-        var html = Encoding.UTF8.GetString(stream.ToArray());
-        Assert.StartsWith("<p>Café 0 🎉</p><p>Café 1 🎉</p>", html);
-        Assert.EndsWith("<p>Café 4999 🎉</p><p>end</p>", html);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task To_a_stream_as_utf8(bool wait)
+    [Fact]
+    public async Task A_page_that_flushes_can_still_be_rendered_to_a_string() =>
+        Assert.Equal("<p>1</p><p>2</p>", await Html.RenderAsync(async h => { h.p("1"); await h.FlushAsync(); h.Flush(); h.p("2"); }));
+
+    // The start tag is written before the holes run, so there is no wrong moment to flush.
+    [Fact]
+    public async Task A_flush_can_happen_anywhere()
     {
-        var stream = new MemoryStream();
-        using (var h = new Html(stream))
-        {
-            for (int i = 0; i < 5000; i++)
-                h.p($"Café {i} 🎉");
-            Assert.Equal(0, stream.Length);
-            Assert.False(h.HasFlushed);
-            int size = h.GetByteCount();
-            if (wait) await h.FlushAsync(); else h.Flush();
-            Assert.Equal(size, stream.Length);
-            Assert.True(h.HasFlushed);
-            h.p("end");
-            if (wait) await h.FlushAsync(); else h.Flush();
-        }
-        Assert.True(stream.CanWrite);       // still open
-        Assert.Equal(string.Concat(Enumerable.Range(0, 5000).Select(i => $"<p>Café {i} 🎉</p>")) + "<p>end</p>", Encoding.UTF8.GetString(stream.ToArray()));
+        var output = new StringWriter();
+        async Task<string> Flush(Html h) { await h.FlushAsync(); return output.ToString().Replace("<", "(").Replace(">", ")"); }
+        await Html.RenderAsync(output, async h => h.p(_class("x"), $"a {h.b($"b {await Flush(h)}")}"));
+        Assert.Equal("<p class=\"x\">a <b>b (p class=\"x\")a (b)b </b></p>", output.ToString());
     }
 
     // Every size, so that a full buffer falls at every place: in a tag, in a $"..." inside another, in an emoji.
@@ -94,10 +87,12 @@ public class OutputTests
             {
                 for (int i = 0; i < 12; i++)
                 {
-                    h.p($"{h.b($"{i} & 🎉 {h.i($"{i * 1.5m:0.00}", _title("<\"🎉\">"))}", _id($"b{i}"))} and {h.a("docs", _href("/docs"))}.", _class("lead"));
+                    h.p(_class("lead"), $"{h.b(_id($"b{i}"), $"{i} & 🎉 {h.i(_title("<\"🎉\">"), $"{i * 1.5m:0.00}")}")} and {h.a(_href("/docs"), "docs")}.");
                     h.text($"é {h.br()} {new string('x', i * 9)}");
-                    h.textarea($"\n{i}{h.b("x")}", _name("t"));
+                    h.textarea(_name("t"), $"\n{i}{h.b("x")}");
                     h.pre("\ntext");
+                    using (h.pre()) h.text("\r\ntext");
+                    h.markup($"<p title='{"it's 🎉"}' {_hidden(i % 2 == 0)} {_class($"m{i}")}>{i * 0.5}{h.b("🎉")}</p>");
                     h.text("🎉🎉🎉");
                     h.script("'</script>'");
                     h.comment("a -- b");
@@ -120,80 +115,54 @@ public class OutputTests
             }
     }
 
+    // Whatever is written, also a text of 100,000 characters in a $"...".
     [Fact]
-    public void A_full_buffer_is_written_to_the_stream()
+    public void The_buffer_keeps_its_size()
     {
+        static string Fail() => throw new FormatException();
         var stream = new MemoryStream();
         using var h = new Html(stream, bufferSize: 4096);
         int most = 0;
-        void Rows() { for (int i = 0; i < 5000; i++) { h.p($"Row {i} {h.b("x")}", _class("row")); most = Math.Max(most, h.ToString().Length); } }
+        string Look() { most = Math.Max(most, h.ToString().Length); return ""; }
 
         h.p("first");
-        Assert.False(h.HasFlushed);
-        Rows();
-        Assert.True(h.HasFlushed);
-        Assert.InRange(most, 2048, 4096);
-
-        // One text that is longer makes room for itself, and only for itself.
-        h.p($"{new string('x', 50_000)}");
-        h.raw(new string('y', 5000));
-        Rows();
-        most = 0;
-        Rows();
+        Assert.Equal(0, stream.Length);
+        for (int i = 0; i < 5000; i++) { h.p(_class("row"), $"Row {i} {h.b("x")}"); Look(); }
+        h.p($"{new string('x', 100_000)}{Look()}{h.b($"{new string('y', 100_000)}{Look()}")}");
+        try { h.p($"Total: {h.b($"x{Fail()}")}"); } catch (FormatException) { }
+        for (int i = 0; i < 5000; i++) { h.markup($"<p>Row {i}</p>"); Look(); }
         Assert.InRange(most, 2048, 4096);
     }
 
     [Fact]
-    public void A_full_buffer_stops_a_cancelled_page()
+    public async Task A_cancelled_page_stops()
     {
         var stream = new MemoryStream();
-        using var h = new Html(stream, bufferSize: 16, new CancellationToken(canceled: true));
-        void Endless() { while (true) h.p("more"); }
+        var cancelled = new CancellationToken(canceled: true);
+        void Endless() { using var h = new Html(stream, cancellationToken: cancelled); while (true) h.p("more"); }
         Assert.Throws<OperationCanceledException>(Endless);
+
+        using var h = new Html(stream);
+        h.p("Hi");
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await h.FlushAsync(cancelled));
         Assert.Equal(0, stream.Length);
         Assert.Throws<ArgumentOutOfRangeException>(() => new Html(stream, bufferSize: 0));
     }
 
     [Fact]
-    public async Task A_cancelled_page_sends_nothing_to_its_stream()
-    {
-        var stream = new MemoryStream();
-        using var h = new Html(stream, new CancellationToken(canceled: true));
-        h.p("Hi");
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await h.FlushAsync());
-        Assert.Throws<OperationCanceledException>(h.Flush);
-
-        using var other = new Html(stream);
-        other.p("Hi");
-        await Assert.ThrowsAsync<OperationCanceledException>(async () => await other.FlushAsync(new CancellationToken(canceled: true)));
-        Assert.Equal(0, stream.Length);
-    }
-
-    [Fact]
-    public async Task A_page_that_flushes_can_still_be_rendered_to_a_string() =>
-        Assert.Equal("<p>1</p><p>2</p>", await Html.RenderAsync(async h => { h.p("1"); await h.FlushAsync(); h.Flush(); h.p("2"); }));
-
-    [Fact]
-    public async Task Flushing_in_the_middle_of_an_elements_text_is_an_error()
-    {
-        async Task<string> Flush(Html h) { h.text("x"); await h.FlushAsync(); return "y"; }
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Html.RenderAsync(new StringWriter(), async h => h.p($"a {await Flush(h)}")));
-    }
-
-    [Fact]
     public void Writers_on_many_threads_dont_mix()
     {
-        string Page(int n) => Html.Render(h => { using (h.ul()) for (int i = 0; i < 200; i++) h.li($"{n}-{i} {h.b("&")}", _class("item")); });
+        string Page(int n) => Html.Render(h => { using (h.ul()) for (int i = 0; i < 200; i++) h.li(_class("item"), $"{n}-{i} {h.b("&")}"); });
         var expected = Enumerable.Range(0, 200).Select(Page).ToArray();
         Parallel.For(0, 2000, i => Assert.Equal(expected[i % 200], Page(i % 200)));
     }
 
     // Everything but the page's own strings is free. This is the library's reason to exist, so it is a test.
     [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, 0)]
-    [InlineData(true, 1024)]
-    public void The_structure_of_a_page_allocates_nothing(bool toStream, int bufferSize)
+    [InlineData("text writer")]
+    [InlineData("stream")]
+    [InlineData("small buffer")]
+    public void The_structure_of_a_page_allocates_nothing(string kind)
     {
         static void Page(Html h, DateTime day)
         {
@@ -205,18 +174,19 @@ public class OutputTests
                     {
                         h.td($"{i}");
                         h.td("Bo & Co");
-                        h.td($"{day:yyyy-MM-dd}");
-                        h.td($"${i * 1.25m:0.00} {h.b("paid")}");
+                        h.td(_class("day"), $"{day:yyyy-MM-dd}");
+                        h.td([_class("total"), _title("Total")], $"${i * 1.25m:0.00} {h.b("paid")}");
                         using (h.td(_colspan(2)))
-                            h.button("Pay", _hx_post("/pay"), _hx_target("closest tr").inherited(), _disabled(i % 2 == 0));
+                            h.button([_hx_post("/pay"), _hx_target("closest tr").inherited(), _disabled(i % 2 == 0)], "Pay");
                     }
+                    h.markup($"""<tr id="order-{i}" {_class("paid", i % 2 == 0)}><td>{day:yyyy-MM-dd}</td><td style="width: {i * 0.5}%">{"Bo & Co"} {h.b("new")}</td></tr>""");
                 }
             }
         }
 
         var output = new CountingWriter();
         var stream = new MemoryStream(1024 * 1024);
-        using var h = bufferSize > 0 ? new Html(stream, bufferSize) : toStream ? new Html(stream) : new Html(output);
+        using var h = kind switch { "stream" => new Html(stream), "small buffer" => new Html(stream, bufferSize: 256), _ => new Html(output) };
         long allocated = long.MaxValue;
         // The JIT's first, unoptimized version boxes numbers. The optimized one takes over once the JIT has a quiet moment,
         // which is within a second alone, and later while other tests run.
@@ -230,35 +200,24 @@ public class OutputTests
             Thread.Sleep(150);
         }
         Assert.Equal(0, allocated);
-        Assert.True((toStream ? stream.Length : output.Characters) > 0);
+        Assert.True(stream.Length + output.Characters > 0);
     }
 
     // Text that is streamed can be cut anywhere, also through an emoji, which is two chars.
     [Fact]
     public async Task An_emoji_can_be_cut_in_two_by_a_flush()
     {
-        var pipe = new System.IO.Pipelines.Pipe();
-        using var h = new Html(pipe.Writer);
         const string text = "ab\U0001F600cd";
-        h.text(text.AsSpan(0, 3));
-        Assert.Equal(2, h.GetByteCount());
-        await h.FlushAsync();
-        h.text(text.AsSpan(3));
-        Assert.Equal(6, h.GetByteCount());
-        await h.FlushAsync();
-        h.p($"{h.b("x")}");
-        await h.FlushAsync();
-        await pipe.Writer.CompleteAsync();
-        Assert.Equal(text + "<p><b>x</b></p>", await new StreamReader(pipe.Reader.AsStream()).ReadToEndAsync());
-
         var stream = new MemoryStream();
-        using var toStream = new Html(stream);
-        toStream.text(text.AsSpan(0, 3));
-        await toStream.FlushAsync();
+        using var h = new Html(stream);
+        h.text(text.AsSpan(0, 3));
+        await h.FlushAsync();
         Assert.Equal(2, stream.Length);
-        toStream.text(text.AsSpan(3));
-        toStream.Flush();
-        Assert.Equal(text, Encoding.UTF8.GetString(stream.ToArray()));
+        h.text(text.AsSpan(3));
+        h.Flush();
+        h.p($"{h.b("x")}");
+        h.Flush();
+        Assert.Equal(text + "<p><b>x</b></p>", Encoding.UTF8.GetString(stream.ToArray()));
     }
 
     private sealed class CountingWriter : TextWriter
@@ -298,7 +257,7 @@ public class IndentedTests
                 using (h.body())
                 {
                     h.comment("note");
-                    h.p($"Read the {h.a("docs", _href("/docs"))}, {h.b("now")}.");
+                    h.p($"Read the {h.a(_href("/docs"), "docs")}, {h.b("now")}.");
                     using (h.ul()) { h.li("1"); using (h.li()) { h.b("2"); h.text("!"); } }
                     using (h.div()) { h.text("a"); h.p("b"); h.text("c"); }
                     using (h.pre()) { h.div("x"); h.div("y"); }

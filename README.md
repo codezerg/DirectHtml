@@ -6,13 +6,13 @@
 [![CI](https://github.com/codezerg/DirectHtml/actions/workflows/ci.yml/badge.svg)](https://github.com/codezerg/DirectHtml/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/codezerg/DirectHtml/blob/main/LICENSE)
 
-**HTML in plain C#, written straight to the response.** Each call writes its tag as it runs, and nothing is built first. A page costs about what a hand-written `StringBuilder` costs, and its structure allocates nothing.
+**HTML in plain C#, written straight to the response.** Write it as functions or as HTML, or mix the two. Each call writes its tag as it runs, and nothing is built first. A page costs about what a hand-written `StringBuilder` costs, and its structure allocates nothing.
 
 A whole web app, in one file:
 
 ```csharp
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.1
+#:package Codezerg.DirectHtml.AspNetCore@2.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -47,7 +47,7 @@ static void Home(Html h, int count)
 }
 
 static void Counter(Html h, int count) =>
-    h.button($"Clicks: {count}", _hx_post("/click"), _hx_swap("outerHTML"));
+    h.button([_hx_post("/click"), _hx_swap("outerHTML")], $"Clicks: {count}");
 ```
 
 Save it as `app.cs` and run `dotnet run app.cs`. It needs the .NET 10 SDK, and nothing else.
@@ -65,7 +65,7 @@ using (h.ul())                      // <ul>
     h.li("Two");                    //   <li>Two</li>
 }                                   // </ul>
 
-h.div("", _id("results"));          // <div id="results"></div>   an empty element has an empty text
+h.div(_id("results"), "");          // <div id="results"></div>   an empty element has an empty text
 ```
 
 Forget the `using` and it doesn't compile: *'h.ul()' opens an element that nothing closes.*
@@ -77,16 +77,17 @@ Forget the `using` and it doesn't compile: *'h.ul()' opens an element that nothi
 ```csharp
 h.p("Fish & chips");                                      // <p>Fish &amp; chips</p>
 h.td($"{order.Total:0.00}");                              // <td>12.50</td>, without making a string
-h.p($"Read the {h.a("docs", _href("/docs"))}, {name}.");  // <p>Read the <a href="/docs">docs</a>, Ann.</p>
+h.p($"Read the {h.a(_href("/docs"), "docs")}, {name}.");  // <p>Read the <a href="/docs">docs</a>, Ann.</p>
 h.li($"Tea {(isNew ? h.strong("new") : default)}");       // default writes nothing
 ```
 
-**Attributes come last, and start with `_`.** The name is the HTML name, with `_` for a dash:
+**Attributes come before the text, as in HTML, and start with `_`.** The name is the HTML name, with `_` for a dash. More than one in front of a text go in `[ ]`:
 
 ```csharp
-h.a("Home", _href("/"), _class("nav"), _class("active", isCurrent));
+h.a(_href("/docs"), "Docs");
+h.a([_href("/"), _class("nav"), _class("active", isCurrent)], "Home");
 h.input(_type("email"), _name("email"), _required(), _maxlength(80));
-h.button("Close", _aria("label", "Close"), _data("user-id", user.Id), _hx_post("/close"));
+h.button([_aria("label", "Close"), _data("user-id", user.Id), _hx_post("/close")], "Close");
 ```
 
 - Classes add up. `_class("active", isCurrent)` is there only when `isCurrent` is true.
@@ -100,8 +101,50 @@ foreach (var user in users)
     h.li(user.Name);
 
 if (user.IsAdmin)
-    h.a("Admin", _href("/admin"));
+    h.a(_href("/admin"), "Admin");
 ```
+
+## Or write HTML
+
+`h.markup` takes HTML as it is, with values in the holes. The values are encoded:
+
+```csharp
+foreach (var order in orders)
+    h.markup($"""
+        <tr id="order-{order.Id}" {_class("paid", order.IsPaid)}>
+          <td>{order.Customer}</td>
+          <td>{order.Total:0.00} {(order.IsNew ? h.strong("new") : default)}</td>
+        </tr>
+        """);
+```
+
+**The compiler reads the HTML.** A typo or a value in a dangerous place is an error with a red line under it, while you type:
+
+| You write | The compiler says |
+|---|---|
+| `<div><p>{name}</p>` | `<div>` isn't closed. |
+| `<buton>Save</buton>` | `<buton>` isn't an HTML element. |
+| `<a href={url}>` | Put quotes around the value: `href="{...}"`. |
+| `<script>go('{name}')</script>` | A value in `<script>` isn't safe. |
+| `<button onclick="go('{name}')">` | Text in JavaScript isn't safe. |
+
+**Functions and HTML mix both ways.** In a hole go values, attributes, elements, components, lists and the content of a layout:
+
+```csharp
+static void Layout(Html h, string title, Action content) => h.markup($"""
+    <!DOCTYPE html>
+    <html lang="en">
+      <head><title>{title}</title></head>
+      <body>{content}</body>
+    </html>
+    """);
+
+Layout(h, "Team", () => h.markup($"<ul>{h.each(users, user => h.li(user.Name))}</ul>"));
+```
+
+Use what reads best. HTML is pleasant for a card or a table row, and for what you copy from a design. Functions are pleasant where there is more C# than HTML.
+
+What a markup opens, it also closes. To open an element here and close it later, use a function in a `using`.
 
 That's the whole library. Every element, attribute and event in the [HTML Standard](https://html.spec.whatwg.org/multipage/indices.html) is there, checked by a test, and your editor explains each one as you type.
 
@@ -132,7 +175,7 @@ static void ProductCard(Html h, Product product)
     {
         h.h2(product.Name);
         h.p(product.Description);
-        h.a("Details", _href($"/products/{product.Id}"));
+        h.a(_href($"/products/{product.Id}"), "Details");
     }
 }
 ```
@@ -194,6 +237,8 @@ static Task Report(Html h, Shop db) =>
 
 Forget an `await`, or pass an `async () =>` to a layout that takes an `Action`, and it doesn't compile: *Nothing waits for this async function.* C# itself says nothing there, and the page would go out unfinished.
 
+An `await` can also stand in a hole: `h.p(_id("total"), $"Total: {await db.Total()}")`. Only attributes in `[ ]` can't wait for it. Await first there: `var total = await db.Total();`.
+
 ### More shapes
 
 When you need them:
@@ -210,16 +255,16 @@ using (Panel(h, "Orders"))
     h.p("None yet.");
 
 // Goes in a hole: return what the element returns.
-static Html.Written Price(Html h, decimal price) => h.span($"${price:0.00}", _class("price"));
+static Html.Written Price(Html h, decimal price) => h.span(_class("price"), $"${price:0.00}");
 h.p($"Only {Price(h, 12.5m)} today.");                   // <p>Only <span class="price">$12.50</span> today.</p>
 
 // Takes more attributes from its caller.
-static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div(text, [_class("card"), .. attrs]);
+static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div([_class("card"), .. attrs], text);
 Card(h, "Hi", _class("wide"), _id("hi"));                // <div class="card wide" id="hi">Hi</div>
 
 // A set of attributes is an array.
 static readonly Attr[] Primary = [_class("btn btn-primary"), _type("button")];
-h.button("Save", Primary);
+h.button(Primary, "Save");
 
 // A wrapper that isn't always there.
 using (url != null ? h.a(_href(url)) : default)
@@ -247,7 +292,7 @@ app.MapGet("/report", () => Results.Html(async h =>
     {
         await foreach (var row in db.Rows())
         {
-            h.tr($"{h.td($"{row.Id}")}{h.td(row.Name)}");
+            h.markup($"<tr><td>{row.Id}</td><td>{row.Name}</td></tr>");
             if (row.Id % 500 == 0)
                 await h.FlushAsync();        // also stops the page when the browser is gone
         }
@@ -257,14 +302,16 @@ app.MapGet("/report", () => Results.Html(async h =>
 
 After the first flush the status code is out, so an error can no longer become an error page.
 
+`Results.Html` is what holds the page back. To send a page as it is written, give the writer the response itself: `new Html(response.BodyWriter)`. Not `response.Body`, which refuses to be written to without `await`; that doesn't compile.
+
 ## htmx
 
 Every attribute of htmx 2 and htmx 4 is there, with values written as in the htmx docs:
 
 ```csharp
 h.input(_type("search"), _name("q"), _hx_get("/search"), _hx_trigger("input changed delay:300ms"), _hx_target("#results"));
-h.button("Delete", _hx_delete($"/items/{id}"), _hx_confirm("Sure?"), _hx_swap("outerHTML swap:200ms"));
-h.form("", _hx_post("/items"), _hx_on("::after-request", "this.reset()"));
+h.button([_hx_delete($"/items/{id}"), _hx_confirm("Sure?"), _hx_swap("outerHTML swap:200ms")], "Delete");
+h.form([_hx_post("/items"), _hx_on("::after-request", "this.reset()")], "");
 ```
 
 In htmx 4, an attribute meant for the elements inside says so: `_hx_target("#list").inherited()` writes `hx-target:inherited="#list"`.
@@ -295,21 +342,23 @@ string html = Html.Render(h => Invoice(h, order));                // to a string
 string page = await Html.RenderAsync(h => Report(h, db));         // a page that awaits
 string pretty = Html.RenderIndented(h => Invoice(h, order));      // with line breaks, to read in a console or a test
 
-using var file = File.CreateText("index.html");                   // to a file, or any other TextWriter
+using var file = File.Create("index.html");                       // to a file, or any other Stream or TextWriter
 Html.Render(file, h => Home(h, posts));
+
+using var zip = new GZipStream(File.Create("index.html.gz"), CompressionLevel.Optimal);
+Html.Render(zip, h => Home(h, posts));                            // compressed on the way
 ```
 
-For a `Stream`, such as a file you compress as you write it, create the writer yourself. The page is sent as UTF-8 when you flush:
+A file gets the page as it is written, 4,096 characters at a time, so a page of any length takes the same little memory. If a page fails midway, the file has its first part. Where that matters, render to a string first.
+
+To choose the size yourself, or to write several pages to one stream, create the writer:
 
 ```csharp
-await using var stream = new GZipStream(File.Create("index.html.gz"), CompressionLevel.Optimal);
-using var h = new Html(stream);
+using var h = new Html(stream, bufferSize: 64 * 1024);
 Home(h, posts);
 h.CheckClosed();                                                  // throws if an element is still open
 await h.FlushAsync();                                             // or h.Flush(), in code that doesn't await
 ```
-
-The page stays in memory until then. For a very long one, set how much: `new Html(stream, bufferSize: 4096)` writes to the stream each time about 4,096 characters are full. A page that fails midway has then already been written in part. In ASP.NET Core, use `await h.FlushAsync()` instead, because a response refuses to be written to without `await`.
 
 ## Speed
 
@@ -317,11 +366,12 @@ A page with a layout and a table of 100 orders, 24 KB. All versions give the sam
 
 | | Time | Allocated | Pages a second |
 |---|---|---|---|
-| By hand, with a `StringBuilder` | 33 µs | 184 KB | |
-| **DirectHtml** | **40 µs** | **14 KB** | **55,000** |
-| [FluentHtml](https://github.com/codezerg/FluentHtml) | 133 µs | 372 KB | 18,000 |
+| **DirectHtml, `h.markup`** | **25 µs** | **0.5 KB** | **74,000** |
+| **DirectHtml, functions** | **38 µs** | **14 KB** | **63,000** |
+| By hand, with a `StringBuilder` | 36 µs | 184 KB | |
+| [FluentHtml](https://github.com/codezerg/FluentHtml) | 141 µs | 372 KB | 20,000 |
 
-The time is the median of a page written as UTF-8 to a response. Between runs, by hand varies from 33 to 39 µs and DirectHtml stays at 40. Pages a second is Kestrel with 50 clients on the same machine. The 14 KB is the page's own strings, such as `$"/orders/{o.Id}"`; the elements and attributes themselves allocate nothing, which a test checks. Run it yourself: `dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf`.
+The time is the median of a page written as UTF-8 to a response. Between runs, by hand varies from 33 to 39 µs, functions from 38 to 41, and `h.markup` from 24 to 26. Pages a second is Kestrel with 50 clients on the same machine. The 14 KB is the values of attributes, such as `_href($"/orders/{o.Id}")`, which are strings; in `h.markup` they go straight into the page. The elements and attributes themselves allocate nothing, which a test checks. Run it yourself: `dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf`.
 
 ## DirectHtml or FluentHtml?
 
@@ -341,23 +391,25 @@ In one page, use one or the other. To put a FluentHtml element in a DirectHtml p
 | You want | Write |
 |---|---|
 | Text between elements in a block | `h.text("...")` |
+| HTML with values in it | `h.markup($"<b>{name}</b>")` |
 | HTML you trust, such as an SVG icon or Markdown output | `h.raw("<svg>…</svg>")` |
-| An element that isn't in HTML, such as a web component | `h.tag("sl-button", "Save", _attr("variant", "primary"))` |
+| A list inside a hole | `{h.each(users, user => h.li(user.Name))}` |
+| An element that isn't in HTML, such as a web component | `h.tag("sl-button", _attr("variant", "primary"), "Save")` |
 | An element whose name you work out | `h.tag($"h{level}", "Title")` |
 | JavaScript and CSS | `h.script("go();")`, `h.script(_src("/app.js"))`, `h.style("p { margin: 0 }")` |
 | A comment | `h.comment("cached 5 min")` |
 
 ## Good to know
 
-- **Text in `<script>` and `<style>` is not encoded,** because encoding breaks code. Never put user input there. `h.script($"go('{name}')")` doesn't compile, so that nobody takes it for encoded; if you trust the values, write `h.script((string)$"...")`. For data, `h.script(JsonSerializer.Serialize(data), _type("application/json"))` is safe.
-- **`h.raw` is not encoded either.** Everything else is, attributes included.
-- **A `javascript:` link is still a link.** Encoding can't make a URL from a user safe; check that it starts with `https://` or `/`.
-- **Text follows the visitor's language, attributes don't.** For a German visitor, `h.p($"{12.5}")` writes `12,5`, but `_style($"width: {12.5}%")` always writes `12.5%`, because browsers read attributes. For an attribute that people read, format the value yourself: `_title($"Total: {total.ToString("0.00")}")`.
+- **Text in `<script>` and `<style>` is not encoded,** because encoding breaks code. Never put user input there. `h.script($"go('{name}')")` doesn't compile, so that nobody takes it for encoded; if you trust the values, write `h.script((string)$"...")`. For data, `h.script(_type("application/json"), JsonSerializer.Serialize(data))` is safe.
+- **`h.raw` is not encoded either.** Everything else is, attributes included. `h.raw($"<b>{name}</b>")` doesn't compile; `h.markup` does, and encodes the name.
+- **A `javascript:` link is still a link.** Encoding can't make a URL from a user safe, in a function or in `h.markup`; check that it starts with `https://` or `/`.
+- **Text follows the visitor's language, attributes don't.** For a German visitor, `h.p($"{12.5}")` writes `12,5`, but `_style($"width: {12.5}%")` always writes `12.5%`, because browsers read attributes. `h.markup` does the same: a number between tags follows the visitor, a number in a tag doesn't. For an attribute that people read, format the value yourself: `_title($"Total: {total.ToString("0.00")}")`.
 - **That works when the `$"..."` is passed directly.** A string made earlier, or in a condition such as `_style(wide ? $"width: {w}%" : null)`, has already been formatted by C#. Put the condition around the attribute: `wide ? _style($"width: {w}%") : default`.
 - **Numbers aren't text:** write `h.td($"{count}")`, not `h.td(count)`.
 - **If the same attribute is given twice, both are written,** and browsers use the first. Only `_class` adds up.
 - **`h` belongs to one request.** Don't share it between threads.
-- **An exception inside `$"..."` leaves the text before it on the page,** if you catch it and go on. Work out what can fail first: `var stock = GetStock(); h.p($"Stock: {stock}");`.
+- **An exception inside `$"..."` leaves the text before it on the page,** if you catch it and go on. An element that was open there is closed at the end of the block around it. Work out what can fail first: `var stock = GetStock(); h.p($"Stock: {stock}");`.
 
 ## Examples
 
@@ -376,6 +428,15 @@ Each example is one file. Copy it anywhere and run `dotnet run <name>.cs`.
 <img src="https://raw.githubusercontent.com/codezerg/DirectHtml/main/docs/demo.png" width="480" alt="The demo shopping list running in a browser">
 
 **Working with an AI assistant?** [`Codezerg.DirectHtml.llms.txt`](https://github.com/codezerg/DirectHtml/blob/main/Codezerg.DirectHtml.llms.txt) describes the whole library in one file.
+
+## Coming from 1.x
+
+Version 2 breaks things, and nearly always the compiler tells you where:
+
+- Attributes come before the text: `h.a("Home", _href("/"))` is now `h.a(_href("/"), "Home")`, and several go in `[ ]`.
+- `h.raw($"<b>{name}</b>")` is now `h.markup($"<b>{name}</b>")`, which encodes the name.
+- `HasFlushed` and `GetByteCount` are gone.
+- One thing changes silently: a `TextWriter` or a `Stream` gets the page while it's written, not at the end. If a page fails midway, its first part is already there. `Results.Html` still sends nothing until the page is complete.
 
 ## Credits
 

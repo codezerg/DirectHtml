@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.1
+#:package Codezerg.DirectHtml.AspNetCore@2.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -26,12 +26,7 @@ app.MapGet("/", (HttpContext context) => Results.Html(async h =>
             {
                 await foreach (var order in Orders(context.RequestAborted))
                 {
-                    using (h.tr())
-                    {
-                        h.td($"{order.Id}");
-                        h.td(order.Customer);
-                        h.td($"${order.Total:0.00}");
-                    }
+                    h.markup($"<tr><td>{order.Id}</td><td>{order.Customer}</td><td>${order.Total:0.00}</td></tr>");
                     total += order.Total;
                     if (order.Id % 100 == 0)
                         await h.FlushAsync();       // stops the page if the browser is gone

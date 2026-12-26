@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.1
+#:package Codezerg.DirectHtml.AspNetCore@2.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -56,16 +56,15 @@ static void Home(Html h, (string Name, string Email)[] people)
 static void Rows(Html h, (string Name, string Email)[] found)
 {
     foreach (var (name, email) in found)
-    {
-        using (h.tr())
-        {
-            h.td(name);
-            h.td($"{h.a(email, _href($"mailto:{email}"))}");
-        }
-    }
+        h.markup($"""
+            <tr>
+              <td>{name}</td>
+              <td><a href="mailto:{email}">{email}</a></td>
+            </tr>
+            """);
 
     if (found.Length == 0)
-        h.tr($"{h.td("No one found.", _colspan(2), _class("empty"))}");
+        h.markup($"""<tr><td colspan="2" class="empty">No one found.</td></tr>""");
 }
 
 partial class Program

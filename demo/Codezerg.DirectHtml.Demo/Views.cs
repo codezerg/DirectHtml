@@ -53,7 +53,7 @@ public static class Views
             foreach (var item in items)
                 Row(h, item);
             if (items.Count == 0)
-                h.li("Nothing here.", _class("empty"));
+                h.li(_class("empty"), "Nothing here.");
         }
     }
 
@@ -62,7 +62,7 @@ public static class Views
         using (h.li(_class("done", item.Done)))
         {
             h.label($"{h.input(_type("checkbox"), _checked(item.Done), _hx_post($"/items/{item.Id}/toggle"))} {h.span(item.Name)}");
-            h.button("×", _hx_delete($"/items/{item.Id}"), _aria("label", $"Remove {item.Name}"));
+            h.button([_hx_delete($"/items/{item.Id}"), _aria("label", $"Remove {item.Name}")], "×");
         }
     }
 

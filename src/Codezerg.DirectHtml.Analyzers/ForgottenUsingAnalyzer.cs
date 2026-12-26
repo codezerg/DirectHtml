@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -45,6 +46,10 @@ public sealed class ForgottenUsingAnalyzer : DiagnosticAnalyzer
 
         // h?.div(); is a Tag?.
         var type = value.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : value.Type;
+
+        // h.p("text", _id("x")) has the text in the wrong place. C# says so, and it isn't about a using.
+        if (value.Descendants().Any(o => o is IConversionOperation { OperatorMethod.ContainingType.Name: "Attr" }))
+            return;
 
         if (SymbolEqualityComparer.Default.Equals(type, tag) && value is not IAssignmentOperation)
             context.ReportDiagnostic(Diagnostic.Create(Rule, value.Syntax.GetLocation(), Code.Shorten(value.Syntax)));

@@ -8,7 +8,7 @@ public class StandardTests
     private static readonly Dictionary<string, string[]> Standard = Read();
 
     // Every function that isn't an element.
-    private static readonly string[] Helpers = ["text", "raw", "comment", "tag"];
+    private static readonly string[] Helpers = ["text", "raw", "comment", "tag", "markup", "each"];
 
     private static readonly string[] VoidElements = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
 
@@ -25,18 +25,21 @@ public class StandardTests
     {
         foreach (var element in Elements)
         {
-            // text, holes, open or complete
-            var shape = string.Join(" ", element.Where(m => m.GetCustomAttribute<ObsoleteAttribute>() == null).Select(m => m.GetParameters().Length == 1 ? m.ReturnType.Name : m.GetParameters()[0].ParameterType.Name.TrimEnd('&')).Order());
+            // Each kind of text, by itself, after an attribute and after several. And without text: open (Tag) or complete (Written).
+            static string Kind(Type type) => type == typeof(string) ? "text" : type == typeof(Attr) ? "attr" : type.Name.StartsWith("ReadOnlySpan") ? "attrs" : "holes";
+            var shape = string.Join(" ", element.Where(m => m.GetCustomAttribute<ObsoleteAttribute>() == null)
+                .Select(m => string.Join("+", m.GetParameters().Select(p => Kind(p.ParameterType))) is var kinds && kinds == "attrs" ? m.ReturnType.Name : kinds).Order());
+            const string Text = "attr+text attrs+text text", Holes = "attr+holes attr+text attrs+holes attrs+text holes text";
             var expected = element.Key switch
             {
                 "html" or "head" => "Tag",
-                "title" => "Content String",
-                "textarea" => "Content String Written",
-                "script" => "String Written",
-                "style" => "String",
+                "title" => Holes,
+                "textarea" => Holes + " Written",
+                "script" => Text + " Written",
+                "style" => Text,
                 "iframe" or "selectedcontent" => "Written",
                 var name when VoidElements.Contains(name) => "Written",
-                _ => "Content String Tag",
+                _ => "attr+holes attr+text attrs+holes attrs+text holes Tag text",
             };
             Assert.Equal($"{element.Key}: {expected}", $"{element.Key}: {shape}");
         }
@@ -112,9 +115,9 @@ public class StandardTests
         string At(string n) => n is "base" or "object" or "var" ? "@" + n : n;
         var calls = names.Select(n => VoidElements.Contains(n) || n is "iframe" or "selectedcontent"
             ? $"h.{At(n)}(_id(\"i\"));"
-            : $"h.{At(n)}(\"t\", _id(\"i\"));" + (n is "script" or "style" ? "" : $"h.{At(n)}($\"{{1}}\", _id(\"i\"));") + (n is "script" or "style" or "title" or "textarea" ? "" : $"using (h.{At(n)}(_id(\"i\"))) h.text(\"o\");"));
+            : $"h.{At(n)}(_id(\"i\"), \"t\");" + (n is "script" or "style" ? "" : $"h.{At(n)}([_id(\"i\"), _lang(\"x\")], $\"{{1}}\"); h.{At(n)}($\"{{2}}\");") + (n is "script" or "style" or "title" or "textarea" ? "" : $"using (h.{At(n)}(_id(\"i\"))) h.text(\"o\");"));
         var expected = names.Select(n => VoidElements.Contains(n) ? $"<{n} id=\"i\">" : n is "iframe" or "selectedcontent" ? $"<{n} id=\"i\"></{n}>"
-            : $"<{n} id=\"i\">t</{n}>" + (n is "script" or "style" ? "" : $"<{n} id=\"i\">1</{n}>") + (n is "script" or "style" or "title" or "textarea" ? "" : $"<{n} id=\"i\">o</{n}>"));
+            : $"<{n} id=\"i\">t</{n}>" + (n is "script" or "style" ? "" : $"<{n} id=\"i\" lang=\"x\">1</{n}><{n}>2</{n}>") + (n is "script" or "style" or "title" or "textarea" ? "" : $"<{n} id=\"i\">o</{n}>"));
 
         var code = "using Codezerg.DirectHtml; using static Codezerg.DirectHtml.Attrs; public static class All { public static string Run() => Html.Render(h => { " + string.Join("\n", calls) + " }); }";
         var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator).Append(typeof(Html).Assembly.Location).Distinct()

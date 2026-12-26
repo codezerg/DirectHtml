@@ -10,7 +10,7 @@
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <!-- PrivateAssets="none" passes the core package's analyzer on to apps that install only this package. -->
+    <!-- PrivateAssets="none" passes the core package's analyzers on to apps that install only this package. -->
     <ProjectReference Include="..\Codezerg.DirectHtml\Codezerg.DirectHtml.csproj" PrivateAssets="none" />
   </ItemGroup>
 

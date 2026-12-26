@@ -1,9 +1,11 @@
 using System.Buffers;
+using System.ComponentModel;
 
 namespace Codezerg.DirectHtml;
 
 /// <summary>
-/// One attribute, made by a function such as <c>_class("card")</c> and passed last: <c>h.p("Hi", _class("note"))</c>.
+/// One attribute, made by a function such as <c>_class("card")</c>. It comes before the text, and several go in brackets:
+/// <c>h.p(_class("note"), "Hi")</c>, <c>h.a([_href("/"), _class("nav")], "Home")</c>.
 /// A struct, so a list of them stays on the stack. The default value means "no attribute" and writes nothing.
 /// </summary>
 public readonly struct Attr
@@ -37,6 +39,11 @@ public readonly struct Attr
     /// <c>_hx_include("#extra").inherited().append()</c> gives <c>hx-include:inherited:append="#extra"</c>.
     /// </summary>
     public Attr append() => Modified(":append");
+
+    /// <summary>Text isn't an attribute. This is here for its message, which says where the text goes.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [Obsolete("The text comes last, after the attributes: h.p(_class(\"x\"), \"text\"), or h.p([_class(\"x\"), _id(\"y\")], \"text\") for more than one. An attribute is a function: _href(\"/docs\").", error: true)]
+    public static implicit operator Attr(string? text) => throw new NotSupportedException();
 
     /// <summary>The attribute as text, for debugging. It is not encoded.</summary>
     public override string ToString() => Name == null ? "" : Value == null ? Prefix + Name : $"{Prefix}{Name}=\"{Value}\"";

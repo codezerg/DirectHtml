@@ -1,6 +1,6 @@
 # Codezerg.DirectHtml
 
-> HTML in plain C#, written straight to the output. Pages are functions that take a writer `h` and call it: `h.p("Hi", _class("note"));`. .NET 10 and later.
+> HTML in plain C#, written straight to the output. Pages are functions that take a writer `h` and call it: `h.p(_class("note"), "Hi");`. .NET 10 and later.
 
 Every file that writes HTML starts with:
 
@@ -15,20 +15,39 @@ using static Codezerg.DirectHtml.Attrs;
 2. **An element with text is complete. An element without text is open and must be in a `using`.**
    - `h.p("Hi");` writes `<p>Hi</p>`.
    - `using (h.ul()) { h.li("One"); }` writes `<ul><li>One</li></ul>`.
-   - An empty element has an empty text: `h.div("", _id("results"));` writes `<div id="results"></div>`.
+   - An empty element has an empty text: `h.div(_id("results"), "");` writes `<div id="results"></div>`.
    - `h.div(_id("x"));` as a statement is compile error DH0001.
-3. The text comes first, attributes after it: `h.a("Home", _href("/"), _class("nav"))`.
+3. Attributes come first, then the text, as in HTML. One attribute: `h.a(_href("/docs"), "Docs")`. Several with a text go in `[ ]`: `h.a([_href("/"), _class("nav")], "Home")`. Without a text there are no brackets: `using (h.a(_href("/"), _class("nav")))`, `h.input(_type("email"), _name("email"))`. (In version 1 the text came first. That no longer compiles.)
 4. Text is a string or `$"..."`, and is HTML-encoded. Numbers and dates go in `$"..."`: `h.td($"{order.Total:0.00}")`. `h.td(5)` doesn't compile.
-5. Elements with text can sit in the holes of `$"..."`, and are written where they stand: `h.p($"Read the {h.a("docs", _href("/docs"))}, {name}.")`. They can nest. This works only when the `$"..."` is passed directly to `h.something(...)`; `string s = $"{h.b("x")}"` doesn't compile.
+5. Elements with text can sit in the holes of `$"..."`, and are written where they stand: `h.p($"Read the {h.a(_href("/docs"), "docs")}, {name}.")`. They can nest. This works only when the `$"..."` is passed directly to `h.something(...)`; `string s = $"{h.b("x")}"` doesn't compile.
 6. Lists are `foreach`, conditions are `if`. In a hole, a condition is `{(isNew ? h.strong("new") : default)}`, with parentheses; `default` writes nothing.
-7. Everything is written in the order the calls run. Nothing is returned that you could store and add later.
+7. HTML can also be written as HTML: `h.markup($"""<tr id="order-{o.Id}"><td>{o.Customer}</td></tr>""");`. See below.
+8. Everything is written in the order the calls run. Nothing is returned that you could store and add later.
+
+## HTML as HTML: h.markup
+
+```csharp
+h.markup($"""
+    <tr id="order-{order.Id}" {_class("paid", order.IsPaid)}>
+      <td>{order.Customer}</td>
+      <td>{order.Total:0.00} {(order.IsNew ? h.strong("new") : default)}</td>
+    </tr>
+    """);
+```
+
+- Values in the holes are encoded, in text and in quoted attributes. Numbers and dates follow the current culture in text, and are the same in every language inside a tag.
+- A hole takes: strings and values; attributes, in a tag (`<button {_disabled(isLocked)}>`, also an `Attr[]`); elements and components that return `Html.Written`; `h.each(items, item => h.li(item.Name))`; an `Action`, such as the content of a layout (`<main>{content}</main>`) or `{() => Items(h, items)}` for a component that returns `void`.
+- Compile error DH0003 for: an element that isn't closed in the same markup, or that doesn't exist; `<div/>`; an attribute given twice; a value without quotes around it (`href={url}`), as a tag or attribute name, in `<script>` or `<style>`, or text in an `on...` attribute. For those, use a `data-` attribute with quotes.
+- Pass the `$"..."` directly. `h.markup(someString)` doesn't compile; for a string of HTML you trust there is `h.raw(html)`.
+- C# rules for `$"""..."""`: with CSS or JSON in it, write `$$"""..."""` and `{{value}}`.
+- Prefer functions where there is more C# than HTML, and `h.markup` for rows, cards and HTML that was copied from a design. They mix freely.
 
 ## Elements that can't have content
 
 `h.img h.input h.br h.hr h.meta h.link h.source h.track h.col h.area h.embed h.wbr h.@base h.iframe` take only attributes and are complete: `h.img(_src("a.png"), _alt("A"));`. No `using`.
 
-- `h.textarea("value", _name("bio"))` takes its value as text. `h.textarea(_name("bio"))` is an empty one, also complete.
-- `h.script(_src("/app.js"))` and `h.script("code")`, `h.style("css")`: complete. The code is written as it is, not encoded; never put user input in it. `h.script($"...{value}...")` doesn't compile: put data in a `_data(...)` attribute, or in `h.script(JsonSerializer.Serialize(data), _type("application/json"))`.
+- `h.textarea(_name("bio"), "value")` takes its value as text. `h.textarea(_name("bio"))` is an empty one, also complete.
+- `h.script(_src("/app.js"))` and `h.script("code")`, `h.style("css")`: complete. The code is written as it is, not encoded; never put user input in it. `h.script($"...{value}...")` doesn't compile: put data in a `_data(...)` attribute, or in `h.script(_type("application/json"), JsonSerializer.Serialize(data))`.
 - `h.html(...)` and `h.head(...)` are always a `using`. `h.html` writes `<!DOCTYPE html>` itself.
 
 ## Attributes
@@ -43,13 +62,14 @@ An attribute is its HTML name with `_` in front, and `_` for each dash: `_class`
 - `_data("user-id", 42)` is `data-user-id="42"`. `_aria("label", "Close")` is `aria-label="Close"`. `_aria("expanded", isOpen)` is true or false.
 - Any other: `_attr("x-data", "{ open: false }")`, or bare `_attr("pill")`.
 - An attribute that depends on a condition: `_href(url)` with a null url, or `cond ? _id("x") : default`.
-- A reusable set is an array: `static readonly Attr[] Primary = [_class("btn"), _type("button")];` then `h.button("Save", Primary)`, or with more: `h.button("Save", [.. Primary, _id("save")])`.
+- A reusable set is an array: `static readonly Attr[] Primary = [_class("btn"), _type("button")];` then `h.button(Primary, "Save")`, or with more: `h.button([.. Primary, _id("save")], "Save")`.
 
 ## Other methods on h
 
 - `h.text("...")`: text between elements in a `using` block, encoded like any other text. Also takes `$"..."` with elements in the holes.
-- `h.raw(html)`: HTML you trust, not encoded.
-- `h.tag("sl-button", "Save", _attr("variant", "primary"))`: any element by name; without text it goes in a `using`.
+- `h.raw(html)`: HTML you trust, not encoded. `h.raw($"...{value}...")` doesn't compile: use `h.markup`.
+- `h.each(items, item => h.li(item.Name))`: a list inside a hole. Between statements, use `foreach`.
+- `h.tag("sl-button", _attr("variant", "primary"), "Save")`: any element by name; without text it goes in a `using`.
 - `h.comment("...")`.
 
 ## Components
@@ -62,8 +82,8 @@ static void ProductCard(Html h, Product product)
     using (h.article(_class("card")))
     {
         h.h2(product.Name);
-        h.p($"${product.Price:0.00}", _class("price"));
-        h.a("Details", _href($"/products/{product.Id}"));
+        h.p(_class("price"), $"${product.Price:0.00}");
+        h.a(_href($"/products/{product.Id}"), "Details");
     }
 }
 ```
@@ -94,18 +114,17 @@ Layout(h, "Shop", () =>
 });
 ```
 
-- A component that awaits is `async Task` and must be awaited: `await Rows(h, db);`. A layout for such pages takes `Func<Task> content` and does `await content();`. Never pass `async () => ...` as an `Action`. A forgotten `await` is compile error DH0002.
-- To use a component in a `$"..."` hole, return `Html.Written`: `static Html.Written Price(Html h, decimal price) => h.span($"${price:0.00}", _class("price"));`
+- A component that awaits is `async Task` and must be awaited: `await Rows(h, db);`. A layout for such pages takes `Func<Task> content` and does `await content();`. Never pass `async () => ...` as an `Action`. A forgotten `await` is compile error DH0002. `await` works in a hole, except when the element has attributes in `[ ]` (DH0005): await into a variable first.
+- To use a component in a `$"..."` hole, return `Html.Written`: `static Html.Written Price(Html h, decimal price) => h.span(_class("price"), $"${price:0.00}");`
 - To use a component in a `using`, return the open element, `Html.Tag`: `static Html.Tag Panel(Html h, string heading) { var panel = h.section(); h.h2(heading); return panel; }`
-- To let callers add attributes: `static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div(text, [_class("card"), .. attrs]);`
+- To let callers add attributes: `static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div([_class("card"), .. attrs], text);`
 
 ## Rendering without a web server
 
 - `string html = Html.Render(h => Page(h, data));`
 - `string html = await Html.RenderAsync(async h => { ... });` or `await Html.RenderAsync(h => PageAsync(h, data))` for pages that await.
-- `Html.Render(textWriter, h => Page(h, data));`
-- To a `Stream`, as UTF-8: `using var h = new Html(stream); Page(h, data); h.CheckClosed(); await h.FlushAsync();`. Nothing is sent before the flush, and the stream stays open.
-- `new Html(stream, bufferSize: 4096)` keeps only about that many characters in memory and writes them to the stream when they are full. For files, not for an HTTP response: there, `await h.FlushAsync()` every few hundred rows.
+- `Html.Render(output, h => Page(h, data));` and `await Html.RenderAsync(output, async h => { ... });` write to a `Stream` (as UTF-8) or a `TextWriter`. It gets the page while it's written, 4,096 characters at a time, and stays open. A page that fails midway has been written in part.
+- Your own writer: `using var h = new Html(stream, bufferSize: 65536); Page(h, data); h.CheckClosed(); await h.FlushAsync();`. Not with `response.Body` of ASP.NET Core (DH0004): use `Results.Html`, or `response.BodyWriter`.
 - `Html.RenderIndented(h => Page(h, data))`: with line breaks, to read in a console or a test.
 
 ## ASP.NET Core (Codezerg.DirectHtml.AspNetCore)
@@ -129,7 +148,7 @@ app.MapPost("/items", async (HttpRequest request, HttpResponse response) =>
 - The status code stays what the response already has (200, or 500 on an error page) unless you pass `statusCode:`.
 - Every branch of a handler returns an `IResult`: `return Results.Redirect("/");` next to `return Results.Html(...)`.
 - An exception in a page gives a normal 500: nothing is sent until the page is complete.
-- Streaming: `Results.Html(async h => { ... await h.FlushAsync(); ... })` sends what is written so far. Flush between elements, not inside a `$"..."`.
+- Streaming: `Results.Html(async h => { ... await h.FlushAsync(); ... })` sends what is written so far. Do it after the `<head>`, or every few hundred rows.
 - Whole page or fragment: `if (request.WantsFragment()) ItemList(h, items); else Layout(h, "Items", () => ItemList(h, items));`
 - On `HttpRequest`: `WantsFragment()`, `IsHtmx()`, `IsBoosted()`, `IsHistoryRestore()` (bool); `HtmxTarget()`, `HtmxCurrentUrl()`, `HtmxPrompt()`, `HtmxTrigger()`, `HtmxTriggerName()`, `HtmxSource()` (string or null).
 - On `HttpResponse`, chainable: `HxTrigger(events)` (`"a"`, `"a, b"` or JSON; calling it again adds), `HxRedirect(url)`, `HxLocation(url)`, `HxRefresh()`, `HxPushUrl(url)`, `HxReplaceUrl(url)`, `HxRetarget(selector)`, `HxReswap(swap)`, `HxReselect(selector)`, `HxTriggerAfterSwap(events)`, `HxTriggerAfterSettle(events)`.

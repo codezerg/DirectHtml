@@ -3,11 +3,11 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <PackageId>Codezerg.DirectHtml</PackageId>
-    <Description>HTML written straight to the output from plain C# functions. About as fast as a hand-written StringBuilder, and nothing is allocated for the page's structure. No templates, no build step. Every htmx attribute included.</Description>
+    <Description>HTML written straight to the output from plain C#, as functions or as HTML that the compiler checks. About as fast as a hand-written StringBuilder, and nothing is allocated for the page's structure. No templates, no build step. Every htmx attribute included.</Description>
     <PackageTags>html;htmx;html-writer;view-engine;server-side-rendering;zero-allocation;performance;razor-alternative</PackageTags>
   </PropertyGroup>
 
-  <!-- The analyzer that turns a forgotten using into a compile error ships inside this package. -->
+  <!-- The analyzers, which turn a forgotten using or a mistake in h.markup into a compile error, ship inside this package. -->
   <ItemGroup>
     <ProjectReference Include="..\Codezerg.DirectHtml.Analyzers\Codezerg.DirectHtml.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="..\Codezerg.DirectHtml.Analyzers\bin\$(Configuration)\netstandard2.0\Codezerg.DirectHtml.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />

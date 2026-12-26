@@ -82,7 +82,7 @@ public struct AttrText
 
     /// <summary>An attribute can't go in another one.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    [Obsolete("An attribute can't go in the value of another one. Pass both to the element: h.p(\"...\", _id(\"x\"), _class(\"y\")).", error: true)]
+    [Obsolete("An attribute can't go in the value of another one. Pass both to the element: h.p([_id(\"x\"), _class(\"y\")], \"...\").", error: true)]
     public void AppendFormatted(Attr attribute) => throw new NotSupportedException();
 
     internal string ToStringAndClear()

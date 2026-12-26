@@ -25,7 +25,7 @@ public class ReadmeTests
                 h.li("Two");
             }
 
-            h.div("", _id("results"));
+            h.div(_id("results"), "");
         }));
 
     [Fact]
@@ -36,7 +36,7 @@ public class ReadmeTests
         {
             h.p("Fish & chips");
             h.td($"{total:0.00}");
-            h.p($"Read the {h.a("docs", _href("/docs"))}, {name}.");
+            h.p($"Read the {h.a(_href("/docs"), "docs")}, {name}.");
             h.li($"Tea {(isNew ? h.strong("new") : default)}");
         }));
     }
@@ -47,20 +47,74 @@ public class ReadmeTests
         var user = new User(7, "Ann", IsAdmin: true);
         User[] users = [user, new(8, "Bo", false)];
         bool isCurrent = false;
-        Assert.Equal("<a href=\"/\" class=\"nav\">Home</a><input type=\"email\" name=\"email\" required maxlength=\"80\"><button aria-label=\"Close\" data-user-id=\"7\" hx-post=\"/close\">Close</button>" +
+        Assert.Equal("<a href=\"/docs\">Docs</a><a href=\"/\" class=\"nav\">Home</a><input type=\"email\" name=\"email\" required maxlength=\"80\"><button aria-label=\"Close\" data-user-id=\"7\" hx-post=\"/close\">Close</button>" +
             "<li>Ann</li><li>Bo</li><a href=\"/admin\">Admin</a>", Html.Render(h =>
         {
-            h.a("Home", _href("/"), _class("nav"), _class("active", isCurrent));
+            h.a(_href("/docs"), "Docs");
+            h.a([_href("/"), _class("nav"), _class("active", isCurrent)], "Home");
             h.input(_type("email"), _name("email"), _required(), _maxlength(80));
-            h.button("Close", _aria("label", "Close"), _data("user-id", user.Id), _hx_post("/close"));
+            h.button([_aria("label", "Close"), _data("user-id", user.Id), _hx_post("/close")], "Close");
 
             foreach (var user in users)
                 h.li(user.Name);
 
             if (user.IsAdmin)
-                h.a("Admin", _href("/admin"));
+                h.a(_href("/admin"), "Admin");
         }));
     }
+
+    private record Order(int Id, string Customer, decimal Total, bool IsPaid, bool IsNew);
+
+    [Fact]
+    public void Or_write_html()
+    {
+        Order[] orders = [new(1, "Bo & Co", 12.5m, IsPaid: true, IsNew: true), new(2, "Ann", 3, false, false)];
+        Assert.Equal("""
+            <tr id="order-1" class="paid">
+              <td>Bo &amp; Co</td>
+              <td>12.50 <strong>new</strong></td>
+            </tr><tr id="order-2">
+              <td>Ann</td>
+              <td>3.00 </td>
+            </tr>
+            """.ReplaceLineEndings("\n"), Html.Render(h =>
+        {
+            foreach (var order in orders)
+                h.markup($"""
+                    <tr id="order-{order.Id}" {_class("paid", order.IsPaid)}>
+                      <td>{order.Customer}</td>
+                      <td>{order.Total:0.00} {(order.IsNew ? h.strong("new") : default)}</td>
+                    </tr>
+                    """);
+        }).ReplaceLineEndings("\n"));
+
+        User[] users = [new(7, "Ann", true), new(8, "Bo", false)];
+        static void Layout(Html h, string title, Action content) => h.markup($"""
+            <!DOCTYPE html>
+            <html lang="en">
+              <head><title>{title}</title></head>
+              <body>{content}</body>
+            </html>
+            """);
+        Assert.Equal("""
+            <!DOCTYPE html>
+            <html lang="en">
+              <head><title>Team</title></head>
+              <body><ul><li>Ann</li><li>Bo</li></ul></body>
+            </html>
+            """.ReplaceLineEndings("\n"), Html.Render(h =>
+                Layout(h, "Team", () => h.markup($"<ul>{h.each(users, user => h.li(user.Name))}</ul>"))).ReplaceLineEndings("\n"));
+    }
+
+    // The table of what the compiler says.
+    [Theory]
+    [InlineData("<div><p>{name}</p>", "<div> isn't closed.")]
+    [InlineData("<buton>Save</buton>", "<buton> isn't an HTML element.")]
+    [InlineData("<a href={name}>x</a>", "Put quotes around the value: href=\"{...}\".")]
+    [InlineData("<script>go('{name}')</script>", "A value in <script> isn't safe")]
+    [InlineData("<button onclick=\"go('{name}')\">x</button>", "Text in JavaScript isn't safe")]
+    public async Task What_the_compiler_says(string html, string error) =>
+        Assert.StartsWith(error, Assert.Single(await MistakeTests.Errors($"var name = \"\"; h.markup($\"\"\"{html}\"\"\");")).GetMessage());
 
     private static void ProductCard(Html h, Product product)
     {
@@ -68,7 +122,7 @@ public class ReadmeTests
         {
             h.h2(product.Name);
             h.p(product.Description);
-            h.a("Details", _href($"/products/{product.Id}"));
+            h.a(_href($"/products/{product.Id}"), "Details");
         }
     }
 
@@ -106,9 +160,9 @@ public class ReadmeTests
         return panel;
     }
 
-    private static Html.Written Price(Html h, decimal price) => h.span($"${price:0.00}", _class("price"));
+    private static Html.Written Price(Html h, decimal price) => h.span(_class("price"), $"${price:0.00}");
 
-    private static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div(text, [_class("card"), .. attrs]);
+    private static void Card(Html h, string text, params ReadOnlySpan<Attr> attrs) => h.div([_class("card"), .. attrs], text);
 
     private static readonly Attr[] Primary = [_class("btn btn-primary"), _type("button")];
 
@@ -127,7 +181,7 @@ public class ReadmeTests
                 h.p("None yet.");
             h.p($"Only {Price(h, 12.5m)} today.");
             Card(h, "Hi", _class("wide"), _id("hi"));
-            h.button("Save", Primary);
+            h.button(Primary, "Save");
             using (url != null ? h.a(_href(url)) : default)
                 h.img(_src("logo.svg"), _alt("Home"));
         }));
@@ -154,6 +208,10 @@ public class ReadmeTests
         });
 
     [Fact]
+    public async Task An_await_in_a_hole() =>
+        Assert.Equal("<p id=\"total\">Total: 5</p>", await Html.RenderAsync(async h => h.p(_id("total"), $"Total: {await Task.FromResult(5)}")));
+
+    [Fact]
     public async Task Pages_that_await() =>
         Assert.Equal("<!DOCTYPE html>\n<html lang=\"en\"><head><title>Report</title></head><body><p>Row 1</p><p>Row 2</p></body></html>", await Html.RenderAsync(h => Report(h, new Shop())));
 
@@ -165,26 +223,36 @@ public class ReadmeTests
     private static void NotFound(Html h) => h.p("Not here");
 
     [Fact]
-    public async Task To_a_stream()
+    public async Task To_a_file()
     {
-        var path = Path.GetTempFileName();
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        string plain = Path.Combine(folder, "index.html"), zipped = plain + ".gz", large = plain + ".large";
         try
         {
             Product[] products = [new(1, "Café", "Good")];
             {
-                await using var stream = new GZipStream(File.Create(path), CompressionLevel.Optimal);
-                using var h = new Html(stream);
+                using var file = File.Create(plain);
+                Html.Render(file, h => Home(h, products));
+
+                using var zip = new GZipStream(File.Create(zipped), CompressionLevel.Optimal);
+                Html.Render(zip, h => Home(h, products));
+
+                using var stream = File.Create(large);
+                using var h = new Html(stream, bufferSize: 64 * 1024);
                 Home(h, products);
                 h.CheckClosed();
                 await h.FlushAsync();
             }
 
-            using var reader = new StreamReader(new GZipStream(File.OpenRead(path), CompressionMode.Decompress));
-            Assert.Equal(Html.Render(h => Home(h, products)), await reader.ReadToEndAsync());
+            var expected = Html.Render(h => Home(h, products));
+            Assert.Equal(expected, File.ReadAllText(plain));
+            Assert.Equal(expected, File.ReadAllText(large));
+            using var reader = new StreamReader(new GZipStream(File.OpenRead(zipped), CompressionMode.Decompress));
+            Assert.Equal(expected, await reader.ReadToEndAsync());
         }
         finally
         {
-            File.Delete(path);
+            Directory.Delete(folder, recursive: true);
         }
     }
 
@@ -203,7 +271,7 @@ public class ReadmeTests
             {
                 await foreach (var row in Rows())
                 {
-                    h.tr($"{h.td($"{row.Id}")}{h.td(row.Name)}");
+                    h.markup($"<tr><td>{row.Id}</td><td>{row.Name}</td></tr>");
                     if (row.Id % 500 == 0)
                         await h.FlushAsync();
                 }
@@ -237,8 +305,8 @@ public class ReadmeTests
         {
             var id = 7;
             h.input(_type("search"), _name("q"), _hx_get("/search"), _hx_trigger("input changed delay:300ms"), _hx_target("#results"));
-            h.button("Delete", _hx_delete($"/items/{id}"), _hx_confirm("Sure?"), _hx_swap("outerHTML swap:200ms"));
-            h.form("", _hx_post("/items"), _hx_on("::after-request", "this.reset()"));
+            h.button([_hx_delete($"/items/{id}"), _hx_confirm("Sure?"), _hx_swap("outerHTML swap:200ms")], "Delete");
+            h.form([_hx_post("/items"), _hx_on("::after-request", "this.reset()")], "");
         }));
 
     [Fact]
@@ -246,6 +314,6 @@ public class ReadmeTests
     {
         var data = new { name = "</script><!--<script>" };
         Assert.Equal("<script type=\"application/json\">{\"name\":\"\\u003C/script\\u003E\\u003C!--\\u003Cscript\\u003E\"}</script>",
-            Html.Render(h => h.script(System.Text.Json.JsonSerializer.Serialize(data), _type("application/json"))));
+            Html.Render(h => h.script(_type("application/json"), System.Text.Json.JsonSerializer.Serialize(data))));
     }
 }

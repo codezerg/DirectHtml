@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.1
+#:package Codezerg.DirectHtml.AspNetCore@2.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -45,7 +45,7 @@ static void Show(Html h, Contact c)
     {
         h.p($"{h.strong("Name:")} {c.First} {c.Last}");
         h.p($"{h.strong("Email:")} {c.Email}");
-        h.button("Edit", _hx_get("/contact/edit"));
+        h.button(_hx_get("/contact/edit"), "Edit");
     }
 }
 
@@ -57,7 +57,7 @@ static void Edit(Html h, Contact c)
         Field(h, "Last name", "last", c.Last);
         Field(h, "Email", "email", c.Email, type: "email");
         h.button("Save");
-        h.button("Cancel", _type("button"), _hx_get("/contact"));
+        h.button([_type("button"), _hx_get("/contact")], "Cancel");
     }
 }
 

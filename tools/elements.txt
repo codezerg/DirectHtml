@@ -1,0 +1,135 @@
+# Every element of the HTML Standard, except html, head, style and script, which are in src/Codezerg.DirectHtml/Html.Special.cs.
+# After a change here, write the functions again: dotnet run tools/elements.cs
+#
+# name | kind | what it is for
+#   element    text, or open for a using block
+#   pre        the same, and it keeps the line break its text starts with
+#   textarea   text only, and empty without it
+#   title      text only
+#   void       never has content, and has no end tag
+#   empty      never has content, but has an end tag
+
+## The page
+title | title | the page's name, shown in the browser tab.
+base | void | the URL that relative links start from.
+link | void | a stylesheet, an icon or another related file.
+meta | void | information about the page, such as its description.
+noscript | element | shown when JavaScript is off.
+template | element | markup that JavaScript or htmx uses later.
+slot | element | the place in a web component where the page's own content goes.
+body | element | what the page shows.
+
+## Sections
+header | element | the top of the page or of a section.
+nav | element | a group of links for getting around.
+main | element | the main content. One per page.
+section | element | a part of the page, usually with its own heading.
+article | element | a piece that stands on its own: a post, a card, a comment.
+aside | element | content beside the main content: a sidebar, a note.
+footer | element | the bottom of the page or of a section.
+address | element | how to contact the author of the page or article.
+hgroup | element | a heading together with its subtitle.
+search | element | a search or filter form.
+h1 | element | the page's heading.
+h2 | element | a heading, level 2.
+h3 | element | a heading, level 3.
+h4 | element | a heading, level 4.
+h5 | element | a heading, level 5.
+h6 | element | a heading, level 6.
+
+## Blocks
+div | element | a box with no meaning of its own.
+p | element | a paragraph.
+hr | void | a line between two topics.
+pre | pre | text that keeps its spaces and line breaks.
+blockquote | element | a longer quotation.
+figure | element | a picture, table or code sample with a caption.
+figcaption | element | the caption of a figure.
+ul | element | a list with bullets.
+ol | element | a numbered list.
+li | element | an item in a list.
+menu | element | a list of commands, such as a toolbar.
+dl | element | a list of names and values.
+dt | element | a name in a dl.
+dd | element | a value in a dl.
+details | element | a part that opens and closes.
+summary | element | the line you click to open a details.
+dialog | element | a dialog box.
+
+## Text
+a | element | a link.
+span | element | a piece of text with no meaning of its own.
+strong | element | important text, usually bold.
+em | element | stressed text, usually italic.
+b | element | bold, without extra importance.
+i | element | italic, such as a term or an icon.
+u | element | underlined.
+s | element | no longer right, such as an old price.
+small | element | small print.
+mark | element | highlighted.
+abbr | element | an abbreviation. Its title says what it stands for.
+cite | element | the title of a book, film or other work.
+q | element | a short quotation. The browser adds the quotation marks.
+dfn | element | a term where it's defined.
+code | element | code.
+kbd | element | a key to press.
+samp | element | a program's output.
+var | element | a variable.
+sub | element | lowered text, as in H2O.
+sup | element | raised text, as in x2.
+time | element | a date or time. _datetime gives it in a form programs can read.
+data | element | text with a value that programs can read.
+del | element | deleted text.
+ins | element | inserted text.
+bdi | element | text whose direction is worked out on its own, such as a user name.
+bdo | element | text in the direction you give.
+ruby | element | text with its pronunciation above it.
+rt | element | the pronunciation in a ruby.
+rp | element | a bracket around an rt, for browsers without ruby.
+br | void | a line break.
+wbr | void | a place where a long word may break.
+
+## Pictures, sound and embedded pages
+img | void | a picture. _alt describes it.
+picture | element | a picture with several sources.
+source | void | one source of a picture, audio or video.
+audio | element | a sound player.
+video | element | a video player.
+track | void | subtitles for a video.
+canvas | element | an area that JavaScript draws on.
+svg | element | a drawing. Its shapes are h.tag("path", "", _attr("d", ...)), or h.raw(...) for a whole icon.
+math | element | a formula, in MathML.
+map | element | clickable areas on a picture.
+area | void | one area in a map.
+iframe | empty | another page inside this one.
+embed | void | content shown by a plug-in.
+object | element | an embedded file, such as a PDF. Its URL is _attr("data", url).
+
+## Tables
+table | element | a table.
+caption | element | the table's title.
+colgroup | element | a group of columns.
+col | void | one or more columns in a colgroup.
+thead | element | the heading rows.
+tbody | element | the rows.
+tfoot | element | the closing rows, such as totals.
+tr | element | a row.
+th | element | a heading cell.
+td | element | a cell.
+
+## Forms
+form | element | a form.
+label | element | the name of a field. _for is the field's id, or put the field inside.
+input | void | a field. _type says which kind.
+button | element | a button. Inside a form it submits, unless _type("button").
+textarea | textarea | a field for several lines. The text is its value.
+select | element | a list to choose from.
+option | element | a choice in a select.
+optgroup | element | a group of choices in a select.
+selectedcontent | empty | in a customized select, a copy of the chosen option.
+datalist | element | suggestions for an input. _list on the input is this element's id.
+fieldset | element | a group of fields.
+legend | element | the title of a fieldset.
+output | element | the result of a calculation.
+progress | element | how far a task has come.
+meter | element | a measurement within a range, such as disk space.

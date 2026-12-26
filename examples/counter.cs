@@ -1,5 +1,5 @@
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.1
+#:package Codezerg.DirectHtml.AspNetCore@2.0.0
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 
@@ -34,4 +34,4 @@ static void Home(Html h, int count)
 }
 
 static void Counter(Html h, int count) =>
-    h.button($"Clicks: {count}", _hx_post("/click"), _hx_swap("outerHTML"));
+    h.button([_hx_post("/click"), _hx_swap("outerHTML")], $"Clicks: {count}");

@@ -18,7 +18,8 @@ public sealed partial class Html
 
     private void BreakBeforeStartTag(string name)
     {
-        if (_last != Last.Text && !Rules.IsInline(name) && !InsidePre())
+        // Not in a $"...": what is written on one line stays on one line.
+        if (_last != Last.Text && !Rules.IsInline(name) && !(_depth > 0 && _open[_depth - 1].IsText) && !InsidePre())
             BreakLine();
     }
 
@@ -33,7 +34,13 @@ public sealed partial class Html
         Rules.IsInline(name) || _last == Last.Text && Rules.IsInvisible(name) ? Last.Text : Last.BlockEnd;
 
     // Every space and line break in a <pre> shows.
-    private bool InsidePre() => _open.AsSpan(0, _depth).Contains("pre");
+    private bool InsidePre()
+    {
+        foreach (var (name, _) in _open.AsSpan(0, _depth))
+            if (name == "pre")
+                return true;
+        return false;
+    }
 
     private void BreakLine()
     {

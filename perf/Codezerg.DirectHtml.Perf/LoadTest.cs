@@ -24,6 +24,7 @@ public static class LoadTest
         await using var app = builder.Build();
         app.MapGet("/finished", () => Results.Content(finished, "text/html"));                       // no rendering: the most there is to get
         app.MapGet("/direct", () => Results.Html(h => Pages.OrdersPage(h, orders, "open")));
+        app.MapGet("/markup", () => Results.Html(h => MarkupPages.OrdersPage(h, orders, "open")));
         app.MapGet("/fluent", () => OtherPages.OrdersPage(orders, "open").ToResult());
         app.MapGet("/direct-card", () => Results.Html(h => Pages.Card(h, orders[6])));
         app.MapGet("/fluent-card", () => OtherPages.Card(orders[6]).ToResult());
@@ -32,7 +33,7 @@ public static class LoadTest
 
         Console.WriteLine($"{Clients} clients at once, {Environment.ProcessorCount} cores shared with them, server GC");
         Console.WriteLine($"{"",-14} {"pages/s",9} {"p50 ms",7} {"p99 ms",7} {"KB each",8} {"errors",7}");
-        foreach (var path in new[] { "/finished", "/direct", "/fluent", "/direct-card", "/fluent-card" })
+        foreach (var path in new[] { "/finished", "/direct", "/markup", "/fluent", "/direct-card", "/fluent-card" })
         {
             await Send(client, path, TimeSpan.FromSeconds(2));
             var (milliseconds, bytes, errors, seconds) = await Send(client, path, TimeSpan.FromSeconds(6));

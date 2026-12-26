@@ -185,13 +185,13 @@ public class AspNetCoreTests
         Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(page), answer.Content.Headers.ContentLength);
     }
 
-    // Kestrel refuses synchronous writes to the body, so this also shows that FlushAsync makes none.
+    // Without Results.Html, the page goes to the response as it is written. Kestrel refuses synchronous writes, and this makes none.
     [Fact]
-    public async Task A_long_page_can_go_to_the_response_body()
+    public async Task A_long_page_can_go_straight_to_the_response()
     {
         await using var app = await StartAsync(app => app.MapGet("/", async (HttpContext context) =>
         {
-            using var h = new Html(context.Response.Body, context.RequestAborted);
+            using var h = new Html(context.Response.BodyWriter, cancellationToken: context.RequestAborted);
             for (int i = 0; i < 20_000; i++)
             {
                 h.p($"Row {i}");
@@ -204,22 +204,38 @@ public class AspNetCoreTests
         Assert.Equal(string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<p>Row {i}</p>")), await Client(app, kestrel: true).GetStringAsync("/"));
     }
 
-    [Theory]
-    [InlineData(100, HttpStatusCode.OK)]
-    [InlineData(int.MaxValue, HttpStatusCode.InternalServerError)]
-    public async Task A_buffer_with_a_size_must_be_flushed_before_it_is_full_in_a_response(int rowsPerFlush, HttpStatusCode status)
+    // What DH0004 prevents.
+    [Fact]
+    public async Task A_long_page_can_not_go_to_the_body_of_the_response()
     {
-        await using var app = await StartAsync(app => app.MapGet("/", async (HttpContext context) =>
+#pragma warning disable DH0004
+        await using var app = await StartAsync(app => app.MapGet("/{rows:int}", async (HttpContext context, int rows) =>
         {
-            using var h = new Html(context.Response.Body, bufferSize: 4096, context.RequestAborted);
-            for (int i = 1; i <= 1000; i++)
-            {
+            using var h = new Html(context.Response.Body);
+            for (int i = 1; i <= rows; i++)
                 h.p($"Row {i}");
-                if (i % rowsPerFlush == 0)
-                    await h.FlushAsync();
-            }
+            await h.FlushAsync();
         }), kestrel: true);
-        Assert.Equal(status, (await Client(app, kestrel: true).GetAsync("/")).StatusCode);
+#pragma warning restore DH0004
+        Assert.Equal(HttpStatusCode.OK, (await Client(app, kestrel: true).GetAsync("/10")).StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, (await Client(app, kestrel: true).GetAsync("/1000")).StatusCode);
+    }
+
+    // A page that never awaits stops at the next full buffer.
+    [Fact]
+    public async Task A_page_that_does_not_await_stops_too_when_the_browser_is_gone()
+    {
+        var stopped = new TaskCompletionSource<Exception>();
+        var text = new string('x', 5000);
+        await using var app = await StartAsync(app => app.MapGet("/", () => Results.Html(h =>
+        {
+            try { while (true) { h.p(text); Thread.Sleep(1); } }
+            catch (Exception e) { stopped.SetResult(e); throw; }
+        })), kestrel: true);
+
+        using var gone = new CancellationTokenSource(200);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Client(app, kestrel: true).GetAsync("/", gone.Token));
+        Assert.IsAssignableFrom<OperationCanceledException>(await stopped.Task.WaitAsync(TimeSpan.FromSeconds(20)));
     }
 
     [Theory]

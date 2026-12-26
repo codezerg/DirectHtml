@@ -45,29 +45,22 @@ public sealed class HtmlResult : IResult, IStatusCodeHttpResult, IContentTypeHtt
             response.StatusCode = StatusCode.Value;
         response.ContentType = ContentType;
 
-        using var h = new Html(response.BodyWriter, httpContext.RequestAborted);
-        if (_page != null)
-            _page(h);
-        else
-            await _asyncPage!(h);
-        h.CheckClosed();
-
-        if (!h.HasFlushed && !response.HasStarted)
+        var held = new HeldPage(response);
+        try
         {
-            int length = h.GetByteCount();
-            if (response.StatusCode is 204 or 205 or 304)
-            {
-                if (length > 0)
-                    throw new InvalidOperationException($"A response with status {response.StatusCode} has no body, so it can't have a page. Use another status code, or Results.StatusCode({response.StatusCode}).");
-                response.ContentType = null;
-                return;
-            }
-
-            response.ContentLength = length;
-            // The headers first: if something fails there, the page hasn't been handed over yet, and an error page can still be sent.
-            await response.StartAsync(httpContext.RequestAborted);
+            using var h = new Html(held, cancellationToken: httpContext.RequestAborted);
+            if (_page != null)
+                _page(h);
+            else
+                await _asyncPage!(h);
+            h.CheckClosed();
+            held.IsComplete = true;
+            await h.FlushAsync();
         }
-        await h.FlushAsync();
+        finally
+        {
+            held.Complete();
+        }
     }
 
     // Tells OpenAPI and other readers of the endpoint that it answers with HTML.

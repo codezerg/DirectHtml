@@ -35,15 +35,22 @@ public class MistakeTests
     [InlineData("string s = $\"see {h.a(\"docs\")}\";", "CS9244")]                                  // an element in an ordinary string
     [InlineData("h.p($\"see {h.a()}\");", "CS0619")]                                                // an open element in a hole
     [InlineData("h.p($\"see {_class(\"x\")}\");", "CS0619")]                                        // an attribute in the text
-    [InlineData("h.p(\"x\", _title($\"see {h.b(\"x\")}\"));", "CS9244")]                            // an element in an attribute
-    [InlineData("h.p(\"x\", _title($\"see {_id(\"x\")}\"));", "CS0619")]                             // an attribute in an attribute
+    [InlineData("h.p(_title($\"see {h.b(\"x\")}\"), \"x\");", "CS9244")]                            // an element in an attribute
+    [InlineData("h.p(_title($\"see {_id(\"x\")}\"), \"x\");", "CS0619")]                             // an attribute in an attribute
     [InlineData("h.td(5);", "CS1503")]                                                              // a number that isn't text: use $"{n}"
-    [InlineData("h.a(\"docs\", \"/docs\");", "CS1503")]                                             // an attribute without its name
+    [InlineData("h.a(\"/docs\", \"docs\");", "CS0619")]                                             // an attribute without its name
+    [InlineData("h.a(\"docs\", _href(\"/docs\"));", "CS0619")]                                      // the text in front of the attributes
+    [InlineData("var x = 1; h.a($\"docs {x}\", _href(\"/docs\"));", "CS0619")]
+    [InlineData("h.a(_href(\"/docs\"), _class(\"nav\"), \"docs\");", "CS0619")]                      // several attributes without [ ]
+    [InlineData("var x = \"\"; h.raw($\"<b>{x}</b>\");", "CS0619")]                                  // values in raw HTML aren't encoded
+    [InlineData("var x = \"\"; h.markup(\"<b>\" + x);", "CS0619")]                                 // HTML that was put together before
+    [InlineData("h.p($\"{async () => await Task.Yield()}\");", "CS0619")]                          // nothing waits for it
+    [InlineData("h.markup($\"<p>{h.b()}</p>\");", "CS0619")]                                      // an open element in a hole
     [InlineData("Html.Render(async h => { await Task.Yield(); });", "CS0619")]                        // an async page that nobody waits for
     [InlineData("Html.RenderIndented(async h => { await Task.Yield(); });", "CS0619")]
     [InlineData("var user = \"x\"; h.script($\"go('{user}')\");", "CS0619")]                              // values in code aren't encoded
     [InlineData("var color = \"x\"; h.style($\"p {{ color: {color} }}\");", "CS0619")]
-    [InlineData("h.img(\"a.png\");", "CS1503")]                                                     // text in an element that can't have any
+    [InlineData("h.img(\"a.png\");", "CS0619")]                                                     // text in an element that can't have any
     public async Task Does_not_compile(string code, string error) => Assert.Equal(error, await FirstError(code));
 
     [Theory]
@@ -58,11 +65,39 @@ public class MistakeTests
     [InlineData("static async Task Rows(Html h) { await Task.Yield(); } await Task.WhenAll(Rows(h)); System.Action other = async () => await Task.Yield();")]
     [InlineData("h.div(\"\"); h.br(); h.script(_src(\"x\")); h.textarea(); h.iframe(_src(\"x\"));")]
     [InlineData("static async Task Page(Html h) { using (h.div()) { await h.FlushAsync(); h.p(\"x\"); } }")]
+    [InlineData("h.raw(\"<br>\"); h.raw($\"<br>\"); var x = \"\"; h.raw((string)$\"<b>{x}</b>\"); h.raw(\"x\" + x);")]
+    [InlineData("h.a(_href(null), \"x\"); h.a([], \"x\"); h.a(default(Attr), \"x\"); string? none = null; h.p(none); h.p(_id(\"x\"), none);")]
+    [InlineData("Attr[] set = [_id(\"x\")]; h.p(set, \"x\"); h.p([.. set, _class(\"y\")], $\"{1}\"); using (h.p(set)) { }")]
+    [InlineData("static async Task<string> F() { await Task.Yield(); return \"\"; } h.p(_id(\"x\"), $\"{await F()}\"); h.p(_id(await F()), \"x\"); h.p([_id(await F()), _class(\"y\")], \"x\");")]
     public async Task Compiles(string code) => Assert.Null(await FirstError(code));
 
     [Fact]
     public async Task The_error_says_what_to_write() =>
         Assert.Contains("Write using (h.div(_class(\"card\"))) { ... }", (await Errors("h.div(_class(\"card\"));"))[0].GetMessage());
+
+    [Theory]
+    [InlineData("h.a(\"docs\", _href(\"/docs\"));")]
+    [InlineData("h.a(_href(\"/docs\"), _class(\"nav\"), \"docs\");")]
+    public async Task The_error_says_where_the_text_goes(string code) =>
+        Assert.Contains("The text comes last, after the attributes: h.p(_class(\"x\"), \"text\"), or h.p([_class(\"x\"), _id(\"y\")], \"text\")", (await Errors(code))[0].GetMessage());
+
+    [Theory]
+    [InlineData("h.p([_id(\"x\"), _class(\"y\")], $\"Hi {await Name()}\");")]
+    [InlineData("h.tag(\"x-y\", [_id(\"x\")], $\"Hi {h.b($\"{await Name()}\")}\");")]
+    public async Task An_await_in_the_text_goes_with_one_attribute(string code)
+    {
+        var errors = await Errors("static async Task<string> Name() { await Task.Yield(); return \"\"; } " + code);
+        Assert.Contains(errors, e => e.Id == "DH0005" && e.GetMessage().Contains("Await first, and use the value: var value = await Name();"));
+    }
+
+    [Theory]
+    [InlineData("new Html(response.Body)", false)]
+    [InlineData("new Html(context.Response.Body, bufferSize: 100)", false)]
+    [InlineData("Html.RenderAsync(response.Body, async h => await h.FlushAsync())", false)]
+    [InlineData("new Html(response.BodyWriter)", true)]
+    [InlineData("new Html(new System.IO.MemoryStream())", true)]
+    public async Task The_body_of_a_response_takes_no_page(string code, bool compiles) =>
+        Assert.Equal(compiles ? null : "DH0004", await FirstError($"static object Page(Microsoft.AspNetCore.Http.HttpContext context, Microsoft.AspNetCore.Http.HttpResponse response) => {code};"));
 
     // At run time, for the cases the analyzer can't see, such as a Tag kept in a variable and never closed.
 
@@ -86,6 +121,25 @@ public class MistakeTests
             using (h.main()) { var a = h.section(); var b = h.div(); }
         }));
         Assert.StartsWith("<section> is still open at the end of <main>.", error.Message);
+    }
+
+    // The start tag is out before the holes run, so somebody has to write the end tag.
+    [Fact]
+    public void An_exception_in_a_hole_leaves_no_element_open()
+    {
+        static string Fail() => throw new FormatException();
+        Assert.Equal("<div><p>Total: <b>x<i>Failed.</i></b></p></div><p>y</p>", Html.Render(h =>
+        {
+            using (h.div())
+            {
+                try { h.p($"Total: {h.b($"x{Fail()}")}"); }
+                catch (FormatException) { h.i("Failed."); }
+            }
+            h.p("y");
+        }));
+        Assert.Equal("<p>a <b>b </b></p>", Html.Render(h => { try { h.p($"a {h.b($"b {Fail()}")}"); } catch (FormatException) { } }));
+        Assert.Equal("<p>a <b>b c</b></p>", Html.Render(h => h.p($"a {Try(h)}c")));
+        static string Try(Html h) { try { h.b($"b {Fail()}"); } catch (FormatException) { } return ""; }
     }
 
     // Panel fails after opening its section, so nothing closes it. That must not hide why it failed.
@@ -136,18 +190,18 @@ public class MistakeTests
         Assert.Throws<ObjectDisposedException>(() => h.p("x"));
     }
 
-    private static async Task<string?> FirstError(string code) => (await Errors(code)).FirstOrDefault()?.Id;
+    internal static async Task<string?> FirstError(string code) => (await Errors(code)).FirstOrDefault()?.Id;
 
     private static readonly MetadataReference[] References = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
         .Split(Path.PathSeparator).Append(typeof(Html).Assembly.Location).Distinct()
         .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path)).ToArray();
 
-    private static async Task<ImmutableArray<Diagnostic>> Errors(string code)
+    internal static async Task<ImmutableArray<Diagnostic>> Errors(string code)
     {
         var source = "using System.Threading.Tasks; using Codezerg.DirectHtml; using static Codezerg.DirectHtml.Attrs; var h = new Html();\n" + code;
         var compilation = CSharpCompilation.Create("page", [CSharpSyntaxTree.ParseText(source)], References)
-            .WithAnalyzers([new ForgottenUsingAnalyzer(), new ForgottenAwaitAnalyzer()]);
+            .WithAnalyzers([new ForgottenUsingAnalyzer(), new ForgottenAwaitAnalyzer(), new MarkupAnalyzer(), new ResponseBodyAnalyzer(), new AwaitInTextAnalyzer()]);
         var all = await compilation.GetAllDiagnosticsAsync();
-        return [.. all.Where(d => d.Severity == DiagnosticSeverity.Error)];
+        return [.. all.Where(d => d.Severity == DiagnosticSeverity.Error || d.Id == "AD0001").OrderBy(d => d.Location.SourceSpan.Start)];
     }
 }

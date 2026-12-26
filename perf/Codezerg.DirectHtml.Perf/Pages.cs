@@ -11,8 +11,8 @@ public static class Pages
         using (h.article(_class("card"), _class("paid", order.Status == "paid")))
         {
             h.h2(order.Customer);
-            h.p($"${order.Total:0.00}", _class("price"));
-            h.a("Details", _href($"/orders/{order.Id}"));
+            h.p(_class("price"), $"${order.Total:0.00}");
+            h.a(_href($"/orders/{order.Id}"), "Details");
         }
     }
 
@@ -65,7 +65,7 @@ public static class Pages
     }
 
     private static void FilterLink(Html h, string href, string text, bool current) =>
-        h.a(text, _href(href), _class("current", current), _aria("current", current ? "page" : null));
+        h.a([_href(href), _class("current", current), _aria("current", current ? "page" : null)], text);
 
     private static void Row(Html h, Order o)
     {
@@ -75,10 +75,10 @@ public static class Pages
             h.td($"{o.Id}");
             h.td(o.Customer);
             using (h.td())
-                h.time(placed, _datetime(placed));
+                h.time(_datetime(placed), placed);
             h.td($"{o.Total:0.00}");
             using (h.td())
-                h.button("Mark paid", _hx_post($"/orders/{o.Id}/pay"), _hx_target("closest tr"), _hx_swap("outerHTML"), _disabled(o.Status == "paid"));
+                h.button([_hx_post($"/orders/{o.Id}/pay"), _hx_target("closest tr"), _hx_swap("outerHTML"), _disabled(o.Status == "paid")], "Mark paid");
         }
     }
 }
