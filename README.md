@@ -12,7 +12,7 @@ A whole web app, in one file:
 
 ```csharp
 #:sdk Microsoft.NET.Sdk.Web
-#:package Codezerg.DirectHtml.AspNetCore@1.1.0
+#:package Codezerg.DirectHtml.AspNetCore@1.1.1
 using Codezerg.DirectHtml;
 using static Codezerg.DirectHtml.Attrs;
 

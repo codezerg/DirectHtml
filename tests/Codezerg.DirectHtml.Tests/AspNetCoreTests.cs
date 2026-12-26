@@ -161,6 +161,30 @@ public class AspNetCoreTests
         Assert.Equal("<p>second</p></body>", await new StreamReader(body).ReadToEndAsync());
     }
 
+    // Longer than the writer's buffer, so most of it has left the buffer before the page ends. Nothing may have been sent.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_long_page_is_sent_whole_or_not_at_all(bool fails)
+    {
+        await using var app = await StartAsync(app =>
+        {
+            app.UseExceptionHandler(error => error.Run(context => Results.Html(h => h.p("Sorry")).ExecuteAsync(context)));
+            app.MapGet("/", () => Results.Html(h =>
+            {
+                for (int i = 0; i < 20_000; i++)
+                    h.p($"Café {i}");
+                if (fails)
+                    throw new FormatException();
+            }));
+        }, kestrel: true);
+        var answer = await Client(app, kestrel: true).GetAsync("/");
+        var page = fails ? "<p>Sorry</p>" : string.Concat(Enumerable.Range(0, 20_000).Select(i => $"<p>Café {i}</p>"));
+        Assert.Equal(fails ? HttpStatusCode.InternalServerError : HttpStatusCode.OK, answer.StatusCode);
+        Assert.Equal(page, await answer.Content.ReadAsStringAsync());
+        Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(page), answer.Content.Headers.ContentLength);
+    }
+
     // Kestrel refuses synchronous writes to the body, so this also shows that FlushAsync makes none.
     [Fact]
     public async Task A_long_page_can_go_to_the_response_body()

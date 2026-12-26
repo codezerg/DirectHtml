@@ -34,13 +34,18 @@ public sealed partial class Html : IDisposable
     private int _length;
     private long _flushed;
 
-    // The size the buffer keeps to, sending what is finished when it's full. 0 for a buffer that grows with the page.
+    // The size the buffer keeps to: when it's full, what is finished is written to the stream, or kept as UTF-8 for a response.
+    // 0 for a buffer that grows with the page.
     private readonly int _bufferSize;
+
+    // For a response: the parts of a long page that are finished, as UTF-8, waiting for FlushAsync.
+    private Queue<ArraySegment<byte>>? _parts;
 
     // How many $"..." are being written, one inside the other, and where the outermost starts. From there on the page can
     // still move, because a start tag is to come in front.
     private int _openTexts;
     private long _firstOpenText;
+    private int _firstOpenTextDepth;
 
     // The open elements, outermost first.
     private string[] _open = new string[16];
@@ -66,6 +71,7 @@ public sealed partial class Html : IDisposable
     {
         _pipeWriter = output ?? throw new ArgumentNullException(nameof(output));
         _cancellationToken = cancellationToken;
+        _bufferSize = _buffer.Length;
     }
 
     /// <summary>
@@ -163,7 +169,10 @@ public sealed partial class Html : IDisposable
     public static string RenderIndented(Func<Html, Task> page) => throw new NotSupportedException();
 
     /// <summary>What has been written, or what has been written since the last flush.</summary>
-    public override string ToString() => new(_buffer, 0, _length);
+    public override string ToString() =>
+        _parts is { Count: > 0 }
+            ? string.Concat(_parts.Select(part => Encoding.UTF8.GetString(part))) + new string(_buffer, 0, _length)
+            : new(_buffer, 0, _length);
 
     /// <summary>
     /// Throws if an element is still open, and names it. Render and <c>Results.Html</c> call it when the page ends;
@@ -177,10 +186,17 @@ public sealed partial class Html : IDisposable
     }
 
     /// <summary>True once part of the page has been sent, by <see cref="Flush"/>, <see cref="FlushAsync"/> or a full buffer.</summary>
-    public bool HasFlushed => _flushed > 0;
+    public bool HasFlushed { get; private set; }
 
     /// <summary>The size in UTF-8 of what has been written since the last flush, such as for a Content-Length header.</summary>
-    public int GetByteCount() => Encoding.UTF8.GetByteCount(_buffer, 0, Sendable);
+    public int GetByteCount()
+    {
+        int count = Encoding.UTF8.GetByteCount(_buffer, 0, Sendable);
+        if (_parts != null)
+            foreach (var part in _parts)
+                count += part.Count;
+        return count;
+    }
 
     // An emoji is two chars. If the last one written is only the first half, it waits for the second.
     private int Sendable => SendableOf(_length);
@@ -201,9 +217,16 @@ public sealed partial class Html : IDisposable
             _cancellationToken.ThrowIfCancellationRequested();
             cancellationToken.ThrowIfCancellationRequested();
 
-            int length = Sendable;
-            Encoding.UTF8.GetBytes(_buffer.AsSpan(0, length), _pipeWriter);
-            MarkFlushed(length);
+            if (_parts is { Count: > 0 })
+            {
+                WritePartsToPipe();
+            }
+            else
+            {
+                int length = Sendable;
+                Encoding.UTF8.GetBytes(_buffer.AsSpan(0, length), _pipeWriter);
+                MarkFlushed(length);
+            }
             await _pipeWriter.FlushAsync(cancellationToken.CanBeCanceled ? cancellationToken : _cancellationToken).ConfigureAwait(false);
         }
         else if (_stream != null)
@@ -253,6 +276,36 @@ public sealed partial class Html : IDisposable
         }
     }
 
+    // In pieces of 64 KB, however small the parts are: Brotli as ASP.NET Core sets it compresses each piece by itself, and with
+    // pieces of 4 KB a page came out 28% larger. Not more than 64 KB, because .NET rarely cleans up arrays over 85 KB.
+    private void WritePartsToPipe()
+    {
+        int left = GetByteCount();
+        AddPart(_length);
+        var piece = _pipeWriter!.GetSpan(Math.Min(left, 64 * 1024));
+        int used = 0;
+        HasFlushed = true;
+        while (_parts!.TryDequeue(out var part))
+        {
+            for (var bytes = part.AsSpan(); bytes.Length > 0;)
+            {
+                if (used == piece.Length)
+                {
+                    _pipeWriter.Advance(used);
+                    left -= used;
+                    piece = _pipeWriter.GetSpan(Math.Min(left, 64 * 1024));
+                    used = 0;
+                }
+                int count = Math.Min(bytes.Length, piece.Length - used);
+                bytes[..count].CopyTo(piece[used..]);
+                used += count;
+                bytes = bytes[count..];
+            }
+            ArrayPool<byte>.Shared.Return(part.Array!);
+        }
+        _pipeWriter.Advance(used);
+    }
+
     private void WriteToStream(int length)
     {
         _cancellationToken.ThrowIfCancellationRequested();
@@ -272,13 +325,25 @@ public sealed partial class Html : IDisposable
     private byte[] TakeBytes(int length, out int count)
     {
         length = SendableOf(length);
-        var bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(_buffer, 0, length));
-        count = Encoding.UTF8.GetBytes(_buffer, 0, length, bytes, 0);
+        var bytes = Encode(length, out count);
         MarkFlushed(length);
         return bytes;
     }
 
+    private byte[] Encode(int length, out int count)
+    {
+        var bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(_buffer, 0, length));
+        count = Encoding.UTF8.GetBytes(_buffer, 0, length, bytes, 0);
+        return bytes;
+    }
+
     private void MarkFlushed(int length)
+    {
+        HasFlushed |= length > 0;
+        Remove(length);
+    }
+
+    private void Remove(int length)
     {
         _buffer.AsSpan(length, _length - length).CopyTo(_buffer);
         _flushed += length;
@@ -293,6 +358,8 @@ public sealed partial class Html : IDisposable
         ArrayPool<char>.Shared.Return(_buffer);
         _buffer = [];
         _length = 0;
+        while (_parts != null && _parts.TryDequeue(out var part))
+            ArrayPool<byte>.Shared.Return(part.Array!);
     }
 
     // Text and raw HTML
@@ -432,6 +499,8 @@ public sealed partial class Html : IDisposable
         if (_depth != depth)
             WrongOrder(depth);
         var name = _open[--_depth];
+        if (_openTexts > 0 && _depth < _firstOpenTextDepth)
+            _openTexts = 0;         // a hole threw and the page caught it, so that $"..." will never be finished
         if (_indented)
             BreakBeforeEndTag(name);
         EndTag(name);
@@ -685,7 +754,7 @@ public sealed partial class Html : IDisposable
         long size = Math.Max(_buffer.Length * 2L, (long)_length + needed);
         if (_bufferSize > 0)
         {
-            SendFinished();
+            MoveFinished();
             long room = (long)_length + needed;
             if (room <= _bufferSize)
                 size = _bufferSize;             // also after one long text: back to the size that was asked for
@@ -701,11 +770,26 @@ public sealed partial class Html : IDisposable
         _buffer = other;
     }
 
-    // Sends what can't move any more: everything, or everything before the $"..." that is being written.
-    private void SendFinished()
+    // Takes what can't move any more out of the buffer: everything, or everything before the $"..." that is being written.
+    // A response keeps it until the page is flushed, so an error can still become an error page.
+    private void MoveFinished()
     {
-        long finished = _openTexts > 0 ? _firstOpenText - _flushed : _length;
-        if (finished > 0)
-            WriteToStream((int)finished);
+        int finished = (int)(_openTexts > 0 ? _firstOpenText - _flushed : _length);
+        if (finished <= 0)
+            return;
+        if (_stream != null)
+            WriteToStream(finished);
+        else
+            AddPart(finished);
+    }
+
+    private void AddPart(int length)
+    {
+        length = SendableOf(length);
+        if (length == 0)
+            return;
+        var bytes = Encode(length, out int count);
+        (_parts ??= new()).Enqueue(new(bytes, 0, count));
+        Remove(length);
     }
 }

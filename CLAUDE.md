@@ -31,7 +31,8 @@ dotnet run -c Release --project perf/Codezerg.DirectHtml.Perf       # times and 
 
 ## How the writer works
 
-- The page goes into one pooled char buffer and is encoded to UTF-8 once, when it's sent (spike 2).
+- The page goes into one pooled char buffer and is encoded to UTF-8 when it's sent (spike 2). For a response or a stream with a `bufferSize`, the buffer keeps its size: when it's full, what is finished leaves it. A stream gets it right away; a response keeps it as UTF-8 parts until `FlushAsync`, so an error can still become an error page. For a string, a `TextWriter` and a stream without a size, the buffer grows with the page.
+- What is inside an open `$"..."` isn't finished, because its start tag is still to come in front of it. So it stays in the buffer.
 - In `h.p($"Hi {h.b("x")}", _class("y"))`, C# runs the holes before `p` itself runs. So the content lands in the buffer first; `Element(name, ref content, attrs)` then writes the start tag after it and swaps the two (spike 3).
 - Complete elements return `Written`, a ref struct, so an element in an ordinary string doesn't compile. Open elements return `Tag`, an ordinary struct, so `await` works inside a `using` block.
 - An element left open is noticed when the block around it closes, but thrown only when the page ends (or flushes). The block may be closing because of an exception, which a second one would hide.
